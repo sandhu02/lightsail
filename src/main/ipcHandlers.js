@@ -176,7 +176,7 @@ function registerIpcHandlers(defaultTabs, downloads) {
 
   ipcMain.handle('wallpaper:get', (event) => {
     const tabs = getTabs(event, defaultTabs)
-    return tabs?.cachedWallpaper || 'home_wallpaper_3.jpg'
+    return tabs?.cachedWallpaper || null
   })
   ipcMain.on('wallpaper:sync', (event, wp) => {
     if (wp && typeof wp === 'string') {
@@ -191,6 +191,21 @@ function registerIpcHandlers(defaultTabs, downloads) {
   
   ipcMain.on('tab:reload', (event, id) => getTabs(event, defaultTabs)?.tabs.get(id)?.view.webContents.reload())
   ipcMain.on('layout:update', (event, layout) => getTabs(event, defaultTabs)?.updateLayout(layout))
+
+  // Shell theme → native window-controls overlay colours (Windows/Linux; no-op on macOS)
+  const CSS_COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i
+  ipcMain.on('window:titlebar-colors', (event, colors = {}) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    // Only the shell document may restyle its window — never a tab's page
+    if (!win || win.webContents !== event.sender || typeof win.setTitleBarOverlay !== 'function') return
+    const color = String(colors.color || '').trim()
+    const symbolColor = String(colors.symbolColor || '').trim()
+    if (!CSS_COLOR.test(color) || !CSS_COLOR.test(symbolColor)) return
+    try {
+      win.setTitleBarOverlay({ color, symbolColor })
+      win.setBackgroundColor(color)
+    } catch (_) { /* overlay not enabled on this platform */ }
+  })
 
   const askAiServiceMap = new WeakMap()
   let defaultAskAiService = null

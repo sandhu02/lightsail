@@ -4,11 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Profile</title>
+  <script src="../scripts/theme.js"></script>
+  <link rel="stylesheet" href="../styles/theme.css">
   <link rel="stylesheet" href="../styles/profile.css">
 </head>
 <body>
   <main class="profile-page">
     <section class="profile-card">
+      <div class="profile-banner" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
+
       <div id="profile" class="profile-header">
         <div class="profile-avatar">UN</div>
         <div>
@@ -17,13 +23,13 @@
         </div>
       </div>
 
-      <div id="signed-out-view">
+      <div id="signed-out-view" class="profile-body">
         <h2>Sign in to sync your profile</h2>
         <p class="muted">Sign in with Google to sync your tabs, preferences, and future profile settings.</p>
         <button id="google-signin-btn" class="primary-btn" type="button">Sign in with Google</button>
       </div>
 
-      <div id="signed-in-view" class="hidden">
+      <div id="signed-in-view" class="profile-body hidden">
         <h2>Signed in account</h2>
         <div class="info-grid">
           <div class="info-item">
@@ -46,11 +52,10 @@
             <span class="label">Status</span>
             <span class="value success" id="profile-status-value">Connected</span>
           </div>
+        </div>
 
-          <div class="signout-actions">
-            <button id="sign-out-btn" class="ghost-btn" type="button">Sign-Out</button>
-          </div>
-
+        <div class="signout-actions">
+          <button id="sign-out-btn" class="ghost-btn" type="button">Sign out</button>
         </div>
       </div>
     </section>

@@ -197,21 +197,14 @@ window.voiceInputManager.stop()
 
 ## Design System
 
-**Theme:** Glassmorphism dark (deep navy/black, `#4f9eff` blue accent)
+**Tokens:** `src/renderer/styles/theme.css` — linked by *every* page (shell + internal pages), together with `scripts/theme.js` in `<head>`.
+- Palette: `--c-primary #ABD5E9`, `--c-secondary #A6C0F1`, `--c-tertiary #C6A5F1` (Ghost Mode), `--c-quaternary #A6F1C9` (Auto Navigate / success), `--c-quinary #000`, `--c-brand #D9443F` (primary CTAs, Teach recording). Text on pastels uses `--on-pastel`.
+- Surfaces: `--bg` → `--surface` → `--surface-2` → `--surface-3`; text `--text-primary/secondary/muted`; semantic `--accent`, `--ghost`, `--success`, `--danger` (+ `-soft` tints).
+- Font: `--font-sans` = Aeonik (files in `assets/fonts/`, not bundled) → DM Sans fallback.
+- Theme: `localStorage['lightSail-theme']` = system|light|dark → `<html data-theme>`. Internal pages share the file:// origin, so changes propagate via the `storage` event. Use `window.lightSailTheme.set()`.
+- Asset slots with fallbacks (`lightSailTheme.mountLogo` / `mountSiteIcon`): `assets/images/brand/logo.png`, `assets/icons/brands/<id>.svg`.
 
-**CSS variables** (all in `main.css` `:root`):
-```css
---sidebar-width: 220px;
---accent: #4f9eff;
---accent-glow: rgba(79, 158, 255, 0.35);
---text-primary: rgba(255, 255, 255, 0.92);
---text-secondary: rgba(255, 255, 255, 0.50);
---text-muted: rgba(255, 255, 255, 0.30);
---glass-bg: rgba(255, 255, 255, 0.06);
---glass-border: rgba(255, 255, 255, 0.12);
---glass-hover: rgba(255, 255, 255, 0.10);
---transition: 0.32s cubic-bezier(0.4, 0, 0.2, 1);
-```
+**Shell layout:** frameless window (`titleBarStyle: 'hidden'` + `titleBarOverlay` on Win/Linux, `hiddenInset` on macOS). `#chrome` = tab strip (`-webkit-app-region: drag`; interactive children must be `no-drag`) + toolbar + Teach bar. Tab views start at `#chrome`'s height with `sidebarWidth: 0`. Overlay colours follow the theme via `window.windowChrome.setTitleBarColors` → `window:titlebar-colors`.
 
 **Layout state classes on `#app`:**
 - `ask-ai-open` — slides in Ask AI panel (right), shifts main content

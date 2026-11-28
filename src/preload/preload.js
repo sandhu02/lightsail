@@ -26,6 +26,11 @@ contextBridge.exposeInMainWorld('tabs', {
   addressBarSearch:   (url)       => addressBarSearchAlgorithm(url)
 })
 
+contextBridge.exposeInMainWorld('windowChrome', {
+  platform: process.platform,
+  setTitleBarColors: (colors) => ipcRenderer.send('window:titlebar-colors', colors)
+})
+
 contextBridge.exposeInMainWorld('ai', {
   ask: (prompt, uid = '') => ipcRenderer.invoke('ai:ask', prompt, uid),
   resetAskSession: () => ipcRenderer.invoke('ai:ask:reset'),

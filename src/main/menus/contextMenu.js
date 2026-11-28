@@ -61,13 +61,13 @@ function contextMenuFunction(win, webContents, params, tabsManager, tabId) {
     // 3. Navigation items
     ctxMenu.append(new MenuItem({
         label: 'Back',
-        enabled: webContents.canGoBack(),
-        click: () => webContents.goBack()
+        enabled: webContents.navigationHistory.canGoBack(),
+        click: () => webContents.navigationHistory.goBack()
     }))
     ctxMenu.append(new MenuItem({
         label: 'Forward',
-        enabled: webContents.canGoForward(),
-        click: () => webContents.goForward()
+        enabled: webContents.navigationHistory.canGoForward(),
+        click: () => webContents.navigationHistory.goForward()
     }))
     ctxMenu.append(new MenuItem({
         label: 'Reload',

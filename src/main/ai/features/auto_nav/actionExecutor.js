@@ -350,8 +350,8 @@ class ActionExecutor {
   }
 
   async _executeGoBack() {
-    if (this.webContents.canGoBack()) {
-      this.webContents.goBack()
+    if (this.webContents.navigationHistory.canGoBack()) {
+      this.webContents.navigationHistory.goBack()
       await new Promise(r => setTimeout(r, 1200))
       return {
         success: true,

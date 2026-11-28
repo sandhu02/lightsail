@@ -1,5 +1,4 @@
-const sidebar = document.getElementById('sidebar')
-const collapseBtn = document.getElementById('collapse-btn')
+const chromeEl = document.getElementById('chrome')
 const tabsEl = document.getElementById('tabs-container')
 const toolbarEl = document.getElementById('toolbar')
 const controlsBtn = document.getElementById('controls-btn')
@@ -17,10 +16,9 @@ const askAiSendBtn = document.getElementById('ask-ai-send')
 const autoNavToggleBtn = document.getElementById('auto-nav-toggle')
 const agentStopBtn = document.getElementById('agent-stop-btn')
 const askAiVoiceBtn = document.getElementById('ask-ai-voice-btn')
-const DEFAULT_FAVICON = '../../assets/icons/web-icon.svg'
+const DEFAULT_FAVICON = '../../assets/icons/tab-default.svg'
 const CONTROLS_SCREEN_PATH = 'src/renderer/components/ControlsScreen.html'
 const PROFILE_SCREEN_PATH = 'src/renderer/components/ProfileScreen.html'
-const TASKS_SCREEN_PATH = 'src/renderer/components/TasksScreen.html'
 const teachBarEl = document.getElementById('teach-bar')
 
 let activeTabId = null
@@ -30,18 +28,35 @@ const DEFAULT_ASK_AI_WIDTH = 360
 const MIN_ASK_AI_WIDTH = 300
 const MAX_ASK_AI_WIDTH = 720
 
+// ── Platform + window chrome ──
+const platform = window.windowChrome?.platform || 'win32'
+document.documentElement.classList.add(`platform-${platform}`)
+
+function syncTitleBarColors() {
+  if (!window.windowChrome?.setTitleBarColors) return
+  const styles = getComputedStyle(document.documentElement)
+  window.windowChrome.setTitleBarColors({
+    color: styles.getPropertyValue('--bg').trim(),
+    symbolColor: styles.getPropertyValue('--text-secondary').trim()
+  })
+}
+syncTitleBarColors()
+window.lightSailTheme?.onChange(syncTitleBarColors)
+window.lightSailTheme?.mountLogo(document.getElementById('omnibox-logo'))
+
 function sendLayoutBounds() {
-  if (!window.tabs?.updateLayout || !sidebar || !toolbarEl) return
+  if (!window.tabs?.updateLayout || !chromeEl) return
   window.tabs.updateLayout({
-    sidebarWidth: Math.round(sidebar.getBoundingClientRect().width),
-    // The Teach Mode recording bar sits under the toolbar, so the tab view starts below it
-    toolbarHeight: Math.round(toolbarEl.getBoundingClientRect().height + (teachBarEl && !teachBarEl.hidden ? teachBarEl.getBoundingClientRect().height : 0)),
+    // Tabs run across the top now, so the page view spans the full width
+    sidebarWidth: 0,
+    // Tab strip + toolbar + the optional Teach Mode bar all live inside #chrome
+    toolbarHeight: Math.round(chromeEl.getBoundingClientRect().height),
     rightInset: appRoot.classList.contains('ask-ai-open') ? Math.round(askAiPanel.getBoundingClientRect().width) : 0
   })
 }
 
 function setAskAiWidth(width) {
-  const availableWidth = appRoot.clientWidth - sidebar.getBoundingClientRect().width - 320
+  const availableWidth = appRoot.clientWidth - 320
   const maxWidth = Math.max(MIN_ASK_AI_WIDTH, Math.min(MAX_ASK_AI_WIDTH, availableWidth))
   const clampedWidth = Math.round(Math.max(MIN_ASK_AI_WIDTH, Math.min(maxWidth, width)))
   appRoot.style.setProperty('--ask-ai-width', `${clampedWidth}px`)
@@ -79,19 +94,44 @@ function renderTab(id, title = 'New Tab', favicon = DEFAULT_FAVICON) {
         </svg>
       </span>
     </div>
-    <span class="title">${title}</span>
-    <button class="close-btn">✕</button>
+    <span class="title"></span>
+    <button class="close-btn" aria-label="Close tab" title="Close tab">
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
   `
+  tab.setAttribute('role', 'tab')
+  setTabTitle(tab, title)
   attachFaviconFallback(tab.querySelector('.favicon'))
 
   tab.addEventListener('click', () => window.tabs.switch(id))
+  // Middle-click closes, like every other browser
+  tab.addEventListener('auxclick', e => {
+    if (e.button === 1) { e.preventDefault(); window.tabs.close(id) }
+  })
   tab.querySelector('.close-btn').addEventListener('click', e => {
     e.stopPropagation()
     window.tabs.close(id)
   })
 
   tabsEl.appendChild(tab)
+  tabResizeObserver?.observe(tab)
 }
+
+function setTabTitle(tabEl, title) {
+  const titleEl = tabEl?.querySelector('.title')
+  if (!titleEl) return
+  titleEl.textContent = title
+  tabEl.title = title
+}
+
+// Tabs shrink as more open; below ~96px they collapse to just the favicon
+const tabResizeObserver = window.ResizeObserver
+  ? new ResizeObserver(entries => {
+      for (const entry of entries) {
+        entry.target.classList.toggle('is-narrow', entry.contentRect.width < 96)
+      }
+    })
+  : null
 
 document.getElementById('new-tab').addEventListener('click', () => window.tabs.create())
 document.getElementById('back').addEventListener('click', () => activeTabId && window.tabs.back(activeTabId))
@@ -99,7 +139,6 @@ document.getElementById('forward').addEventListener('click', () => activeTabId &
 document.getElementById('reload').addEventListener('click', () => activeTabId && window.tabs.reload(activeTabId))
 controlsBtn?.addEventListener('click', () => window.tabs.create(CONTROLS_SCREEN_PATH))
 profileBtn?.addEventListener('click', () => window.tabs.create(PROFILE_SCREEN_PATH))
-document.getElementById('tasks')?.addEventListener('click', () => window.tabs.create(TASKS_SCREEN_PATH))
 window.addEventListener('lightsail:layout-changed', () => {
   requestAnimationFrame(sendLayoutBounds)
 })
@@ -245,6 +284,7 @@ function updateSidebarProfile(user) {
   if (profileNameEl) {
     profileNameEl.textContent = user.user_name || 'User'
   }
+  profileBtn?.setAttribute('title', user.user_name ? `${user.user_name} — Profile` : 'Profile')
   
   if (profileSubEl) {
     profileSubEl.textContent = 'Free plan'
@@ -314,12 +354,12 @@ window.tabs.on('tab:switched', ({ id, url, isGhost }) => {
     }
   }
   activeTabId = id
+  activeEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   document.getElementById('address-bar').value = url
 })
 
 window.tabs.on('tab:title', ({ id, title }) => {
-  const el = document.querySelector(`#tab-${id} .title`)
-  if (el) el.textContent = title
+  setTabTitle(document.getElementById(`tab-${id}`), title)
 })
 
 window.tabs.on('tab:favicon', ({ id, favicon }) => {
@@ -340,11 +380,8 @@ window.tabs.on('tab:url', ({ id, url }) => {
   }
 })
 
-collapseBtn.addEventListener('click', () => {
-  sidebar.classList.toggle('collapsed')
-  requestAnimationFrame(sendLayoutBounds)
-  setTimeout(sendLayoutBounds, 350)
-})
+// Select the whole URL on focus so typing replaces it
+document.getElementById('address-bar').addEventListener('focus', e => e.target.select())
 
 // Download indicator
 const downloadIndicator = document.getElementById('download-indicator')

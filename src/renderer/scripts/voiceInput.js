@@ -372,7 +372,7 @@ class VoiceInputManager {
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(0,0,0,0.55);
+        background: var(--overlay, rgba(0,0,0,0.55));
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
         opacity: 0;
@@ -389,7 +389,7 @@ class VoiceInputManager {
         width: 100%;
         height: 100%;
         z-index: 1000;
-        background: rgba(6, 10, 20, 0.82);
+        background: color-mix(in srgb, var(--bg, #1B1D23) 86%, transparent);
         backdrop-filter: blur(10px);
         -webkit-backdrop-filter: blur(10px);
         border-radius: inherit;
@@ -397,8 +397,8 @@ class VoiceInputManager {
       }
       #vim-modal {
         position: relative;
-        background: linear-gradient(145deg, rgba(12,18,38,0.98) 0%, rgba(8,12,28,0.98) 100%);
-        border: 1px solid rgba(79,158,255,0.3);
+        background: var(--bg-elevated, #202229);
+        border: 1px solid var(--border-strong, rgba(255,255,255,0.12));
         border-radius: 24px;
         padding: 44px 36px 32px;
         width: 420px;
@@ -407,13 +407,11 @@ class VoiceInputManager {
         flex-direction: column;
         align-items: center;
         gap: 16px;
-        box-shadow:
-          0 0 0 1px rgba(79,158,255,0.06),
-          0 8px 64px rgba(0,0,0,0.75),
-          0 0 80px rgba(79,158,255,0.1);
-        transform: scale(0.9) translateY(16px);
+        box-shadow: var(--shadow-lg, 0 24px 60px rgba(0,0,0,0.55));
+        transform: scale(0.94) translateY(12px);
         transition: transform 0.28s cubic-bezier(0.34,1.56,0.64,1);
-        font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+        font-family: var(--font-sans, 'DM Sans', system-ui, sans-serif);
+        color: var(--text-primary, #F2F3F5);
         box-sizing: border-box;
       }
       #vim-overlay.vim-visible #vim-modal {
@@ -425,12 +423,6 @@ class VoiceInputManager {
         padding: 24px 16px 18px;
         border-radius: 18px;
         gap: 12px;
-        background: linear-gradient(155deg, rgba(14, 21, 40, 0.98) 0%, rgba(8, 12, 26, 0.99) 100%);
-        border: 1px solid rgba(79, 158, 255, 0.35);
-        box-shadow:
-          0 0 0 1px rgba(79, 158, 255, 0.1),
-          0 12px 36px rgba(0, 0, 0, 0.85),
-          0 0 40px rgba(79, 158, 255, 0.12);
       }
       #vim-close {
         position: absolute;
@@ -438,12 +430,12 @@ class VoiceInputManager {
         right: 14px;
         width: 30px;
         height: 30px;
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 8px;
-        background: rgba(255,255,255,0.06);
-        color: rgba(255,255,255,0.5);
+        border: none;
+        border-radius: 50%;
+        background: var(--surface, rgba(255,255,255,0.06));
+        color: var(--text-secondary, rgba(255,255,255,0.5));
         cursor: pointer;
-        font-size: 0.85rem;
+        font-size: 0.8rem;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -451,17 +443,15 @@ class VoiceInputManager {
         line-height: 1;
       }
       #vim-close:hover {
-        background: rgba(255,80,80,0.2);
-        color: #ff8080;
-        border-color: rgba(255,80,80,0.3);
+        background: var(--surface-2, rgba(255,255,255,0.1));
+        color: var(--text-primary, #fff);
       }
       #vim-overlay.vim-in-panel #vim-close {
         top: 10px;
         right: 10px;
         width: 26px;
         height: 26px;
-        font-size: 0.75rem;
-        border-radius: 6px;
+        font-size: 0.72rem;
       }
       #vim-icon-ring {
         position: relative;
@@ -479,20 +469,19 @@ class VoiceInputManager {
         width: 68px;
         height: 68px;
         border-radius: 50%;
-        background: linear-gradient(135deg, rgba(79,158,255,0.22) 0%, rgba(130,90,255,0.18) 100%);
-        border: 2px solid rgba(79,158,255,0.55);
+        background: var(--c-primary, #ABD5E9);
         display: flex;
         align-items: center;
         justify-content: center;
-        color: #4f9eff;
-        box-shadow: 0 0 32px rgba(79,158,255,0.28);
+        color: var(--on-pastel, #0B0D12);
+        box-shadow: 0 0 0 8px var(--accent-soft, rgba(171,213,233,0.14));
         position: relative;
         z-index: 1;
       }
       #vim-overlay.vim-in-panel #vim-mic-icon {
         width: 52px;
         height: 52px;
-        box-shadow: 0 0 20px rgba(79,158,255,0.25);
+        box-shadow: 0 0 0 6px var(--accent-soft, rgba(171,213,233,0.14));
       }
       #vim-overlay.vim-in-panel #vim-mic-icon svg {
         width: 24px;
@@ -502,7 +491,7 @@ class VoiceInputManager {
         position: absolute;
         inset: -10px;
         border-radius: 50%;
-        border: 2px solid rgba(79,158,255,0.4);
+        border: 2px solid var(--c-primary, #ABD5E9);
         opacity: 0;
         transition: opacity 0.3s;
       }
@@ -516,7 +505,7 @@ class VoiceInputManager {
       #vim-icon-ring.vim-transcribing #vim-pulse-ring {
         opacity: 0.85;
         border-style: dashed;
-        border-color: rgba(79,158,255,0.7);
+        border-color: var(--c-tertiary, #C6A5F1);
         animation: vim-spin 1.4s linear infinite;
       }
       @keyframes vim-pulse {
@@ -544,7 +533,7 @@ class VoiceInputManager {
         width: 3px;
         height: 4px;
         border-radius: 2px;
-        background: linear-gradient(180deg, #4f9eff 0%, #8b5cf6 100%);
+        background: linear-gradient(180deg, var(--c-primary, #ABD5E9) 0%, var(--c-tertiary, #C6A5F1) 100%);
         opacity: 0.3;
         transition: height 0.08s ease, opacity 0.08s ease;
         flex-shrink: 0;
@@ -554,9 +543,8 @@ class VoiceInputManager {
       }
       #vim-status {
         font-size: 0.88rem;
-        font-weight: 600;
-        color: rgba(255,255,255,0.75);
-        letter-spacing: 0.01em;
+        font-weight: 500;
+        color: var(--text-primary, rgba(255,255,255,0.85));
         margin: 0;
         text-align: center;
       }
@@ -565,7 +553,7 @@ class VoiceInputManager {
       }
       #vim-hint {
         font-size: 0.78rem;
-        color: rgba(255,255,255,0.4);
+        color: var(--text-muted, rgba(255,255,255,0.4));
         margin: -8px 0 0;
         text-align: center;
         transition: opacity 0.3s;
@@ -576,25 +564,22 @@ class VoiceInputManager {
       }
       #vim-transcript {
         font-size: 0.96rem;
-        color: rgba(255,255,255,0.92);
+        color: var(--text-primary, rgba(255,255,255,0.92));
         text-align: center;
         line-height: 1.55;
         min-height: 52px;
         max-height: 130px;
         overflow-y: auto;
         padding: 10px 14px;
-        background: rgba(255,255,255,0.04);
-        border: 1px solid rgba(255,255,255,0.08);
-        border-radius: 12px;
+        background: var(--surface, rgba(255,255,255,0.04));
+        border-radius: 14px;
         width: 100%;
         box-sizing: border-box;
         word-break: break-word;
-        scrollbar-width: thin;
-        scrollbar-color: rgba(255,255,255,0.15) transparent;
       }
       #vim-transcript:empty::before {
         content: 'Listening for speech...';
-        color: rgba(255, 255, 255, 0.3);
+        color: var(--text-muted, rgba(255,255,255,0.3));
         font-style: italic;
         font-size: 0.84rem;
       }
@@ -604,7 +589,7 @@ class VoiceInputManager {
         min-height: 42px;
         max-height: 96px;
         padding: 8px 10px;
-        border-radius: 10px;
+        border-radius: 12px;
       }
       #vim-overlay.vim-in-panel #vim-transcript:empty::before {
         font-size: 0.78rem;
@@ -622,25 +607,23 @@ class VoiceInputManager {
         flex: 1;
         min-width: 0;
         height: 40px;
-        border: 1px solid rgba(79,158,255,0.45);
-        border-radius: 10px;
-        background: rgba(79,158,255,0.14);
-        color: #4f9eff;
+        border: none;
+        border-radius: 999px;
+        background: var(--c-brand, #D9443F);
+        color: var(--on-brand, #fff);
         cursor: pointer;
         font-family: inherit;
         font-size: 0.85rem;
-        font-weight: 600;
+        font-weight: 500;
         display: flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
-        transition: background 0.18s, border-color 0.18s, box-shadow 0.18s;
+        transition: background 0.18s, opacity 0.18s;
         box-sizing: border-box;
       }
       #vim-stop-btn:hover:not(:disabled) {
-        background: rgba(79,158,255,0.24);
-        border-color: rgba(79,158,255,0.7);
-        box-shadow: 0 0 16px rgba(79,158,255,0.22);
+        background: var(--c-brand-hover, #E5554F);
       }
       #vim-stop-btn:disabled {
         opacity: 0.4;
@@ -656,26 +639,25 @@ class VoiceInputManager {
       #vim-clear-btn {
         height: 40px;
         padding: 0 20px;
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 10px;
-        background: rgba(255,255,255,0.06);
-        color: rgba(255,255,255,0.6);
+        border: none;
+        border-radius: 999px;
+        background: var(--surface-2, rgba(255,255,255,0.08));
+        color: var(--text-primary, rgba(255,255,255,0.8));
         cursor: pointer;
         font-family: inherit;
         font-size: 0.85rem;
-        transition: background 0.18s, color 0.18s;
+        transition: background 0.18s;
         box-sizing: border-box;
       }
       #vim-clear-btn:hover {
-        background: rgba(255,255,255,0.1);
-        color: rgba(255,255,255,0.9);
+        background: var(--surface-3, rgba(255,255,255,0.12));
       }
       #vim-overlay.vim-in-panel #vim-clear-btn {
         height: 36px;
         font-size: 0.78rem;
         padding: 0 12px;
       }
-    `
+`
     document.head.appendChild(style)
   }
 }

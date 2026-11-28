@@ -15,8 +15,8 @@ export const controlsState = {
   downloads: [],
   activeDownloads: [],
   appearance: {
-    theme: 'System',
-    wallpaper: localStorage.getItem('lightSail-wallpaper') || 'home_wallpaper_3.jpg'
+    theme: (localStorage.getItem('lightSail-theme') || 'system'),
+    wallpaper: localStorage.getItem('lightSail-wallpaper') || 'none'
   },
   startup: {
     mode: 'continue'

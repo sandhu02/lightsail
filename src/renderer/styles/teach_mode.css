@@ -1,38 +1,33 @@
-/* ── Teach Mode recording bar (shell, between toolbar and viewport) ── */
+/* ── Teach Mode recording bar (shell, under the toolbar). Tokens from theme.css. ── */
 
 .teach-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  padding: 0 14px;
+  height: 36px;
+  margin: 0 10px 8px;
+  padding: 0 8px 0 14px;
+  border-radius: var(--r-pill);
   flex-shrink: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-sm);
   color: var(--text-primary);
-  background: var(--rec-bg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--rec-glow);
+  background: var(--rec-soft);
+  box-shadow: inset 0 0 0 1px var(--rec-glow);
 }
 
 .teach-bar[hidden],
-.teach-bar [hidden] {
-  display: none !important;
-}
+.teach-bar [hidden] { display: none !important; }
 
 .teach-bar-dot {
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: var(--rec);
-  box-shadow: 0 0 0 0 var(--rec-glow);
   animation: teach-pulse 1.4s ease-out infinite;
 }
 
-.teach-bar.is-notice .teach-bar-dot {
-  animation: none;
-  background: var(--text-secondary);
-}
+.teach-bar.is-notice { background: var(--surface); box-shadow: none; }
+.teach-bar.is-notice .teach-bar-dot { animation: none; background: var(--text-secondary); }
 
 @keyframes teach-pulse {
   0% { box-shadow: 0 0 0 0 var(--rec-glow); }
@@ -40,28 +35,20 @@
   100% { box-shadow: 0 0 0 0 transparent; }
 }
 
-.teach-bar-label {
-  font-weight: 600;
-  color: var(--rec);
-  letter-spacing: 0.2px;
-}
+.teach-bar-label { font-weight: 500; color: var(--rec); }
+.teach-bar.is-notice .teach-bar-label { color: var(--text-primary); }
 
-.teach-bar-time {
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
-}
+.teach-bar-time { font-variant-numeric: tabular-nums; }
 
 .teach-bar-sep,
-.teach-bar-count {
-  color: var(--text-secondary);
-}
+.teach-bar-count { color: var(--text-secondary); }
 
 .teach-bar-notice {
-  color: var(--text-secondary);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
+  color: var(--text-secondary);
 }
 
 .teach-bar-spacer { flex: 1; }
@@ -75,39 +62,26 @@
 }
 
 .teach-bar-btn {
-  height: 24px;
-  padding: 0 12px;
-  border-radius: 12px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
+  height: 26px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background var(--fast), filter var(--fast);
 }
-
-.teach-bar-btn:hover {
-  background: var(--glass-hover);
-}
+.teach-bar-btn:hover { background: var(--surface-3); }
 
 .teach-bar-btn.primary {
-  background: var(--rec);
-  border-color: var(--rec);
-  color: #fff;
-  font-weight: 600;
+  background: var(--c-brand);
+  color: var(--on-brand);
+  font-weight: 500;
 }
+.teach-bar-btn.primary:hover { background: var(--c-brand-hover); }
 
-.teach-bar-btn.primary:hover {
-  box-shadow: 0 0 12px var(--rec-glow);
-}
+.teach-bar-btn.danger { background: var(--danger-soft); color: var(--danger); }
 
-.teach-bar-btn.danger {
-  border-color: var(--rec-glow);
-  color: var(--rec);
-}
-
-.teach-bar-btn.icon {
-  width: 24px;
-  padding: 0;
-}
+.teach-bar-btn.icon { width: 26px; padding: 0; }

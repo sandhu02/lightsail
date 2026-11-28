@@ -4,68 +4,100 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Home Screen</title>
+  <script src="../scripts/theme.js"></script>
+  <link rel="stylesheet" href="../styles/theme.css">
   <link rel="stylesheet" href="../styles/home.css">
 </head>
 <body>
-    <div id="wallpaper-layer" class="wallpaper-layer" aria-hidden="true"></div>
+  <div id="wallpaper-layer" class="wallpaper-layer" aria-hidden="true"></div>
 
-    <div id="header-message">
+  <!-- ── Quick-app rail (left) ── -->
+  <aside class="quick-rail" aria-label="Quick apps">
+    <nav class="rail-apps">
+      <a class="rail-app" href="TasksScreen.html" title="Tasks" aria-label="Open Tasks">
+        <svg width="20" height="20" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="2" y="2.5" width="12" height="11" rx="3" stroke="currentColor" stroke-width="1.3"/>
+          <path d="M6.6 5.9 10 8l-3.4 2.1V5.9Z" fill="currentColor"/>
+        </svg>
+      </a>
+    </nav>
+    <a class="rail-settings" href="ControlsScreen.html" title="Controls" aria-label="Open Controls">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" stroke="currentColor" stroke-width="1.7"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68 1.65 1.65 0 0 0 10 3.17V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.34.36.64.65.86.29.22.63.34.99.34H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      </svg>
+    </a>
+  </aside>
+
+  <main class="home">
+    <!-- Logo slot: add assets/images/brand/logo.png (transparent, ≥256px) to replace the fallback -->
+    <img id="home-logo" class="brand-logo home-logo" alt="LightSail" width="84" height="84" />
+
+    <div class="mode-row ghost-mode-container">
+      <button id="ghost-mode-btn" class="mode-pill ghost-mode-btn" type="button" aria-pressed="false" title="Toggle Ghost Mode for this tab">
+        <svg class="mode-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 10h.01"/>
+          <path d="M15 10h.01"/>
+          <path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/>
+        </svg>
+        <span class="mode-label">Ghost Mode</span>
+        <span class="mode-switch" aria-hidden="true"><span class="mode-switch-thumb"></span></span>
+      </button>
+
+      <button id="teach-mode-btn" class="mode-pill teach-mode-btn" type="button" aria-pressed="false" title="Teach LightSail a task by doing it once">
+        <span class="rec-dot" aria-hidden="true"></span>
+        <span class="mode-label" id="teach-mode-label">Teach Mode</span>
+      </button>
     </div>
 
-    <div id="search-container">
-        <div class="ghost-mode-container">
-            <button id="ghost-mode-btn" class="ghost-mode-btn" type="button" aria-pressed="false" title="Toggle Ghost Mode for this tab">
-                <span class="ghost-mode-icon-box">
-                    <svg class="ghost-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M9 10h.01"/>
-                        <path d="M15 10h.01"/>
-                        <path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/>
-                    </svg>
-                </span>
-                <span class="ghost-mode-label">Ghost Mode</span>
-                <span class="ghost-toggle-track">
-                    <span class="ghost-toggle-thumb"></span>
-                </span>
-            </button>
+    <form class="search-box" id="search-form" role="search" autocomplete="off">
+      <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/>
+        <path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <input type="text" placeholder="What are you looking for today?" id="google-search" aria-label="Search the web or type a URL" />
+      <button class="voice-btn" type="button" aria-label="Voice search" title="Voice search">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 1 0 6 0V6a3 3 0 0 0-3-3Z" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M6 11.5a6 6 0 0 0 12 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          <path d="M12 17.5V21" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button class="search-submit" type="submit">Search</button>
+    </form>
 
-            <button id="teach-mode-btn" class="ghost-mode-btn teach-mode-btn" type="button" aria-pressed="false" title="Teach LightSail a task by doing it once">
-                <span class="ghost-mode-icon-box teach-icon-box">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="9"/>
-                        <circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/>
-                    </svg>
-                </span>
-                <span class="ghost-mode-label">Teach Mode</span>
-                <span class="ghost-toggle-track">
-                    <span class="ghost-toggle-thumb"></span>
-                </span>
-            </button>
-        </div>
-
-        <div class="search-box">
-            <span class="google-logo" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 256 262" xmlns="http://www.w3.org/2000/svg">
-                    <path fill="#4285F4" d="M255.68 133.5c0-10.91-.98-18.87-3.1-27.16H130.55v48.27h71.64c-1.44 12-9.2 30.07-26.46 42.2l-.24 1.61 38.49 29.81 2.66.27c24.43-22.55 38.04-55.75 38.04-95z"/>
-                    <path fill="#34A853" d="M130.55 261.1c34.95 0 64.33-11.45 85.78-31.3l-40.91-31.69c-10.95 7.64-25.62 12.97-44.87 12.97-34.24 0-63.31-22.55-73.7-53.75l-1.52.13-40.03 30.96-.52 1.45c21.3 42.29 65.04 71.23 115.77 71.23z"/>
-                    <path fill="#FBBC05" d="M56.85 157.33c-2.74-8.29-4.3-17.14-4.3-26.22 0-9.09 1.56-17.94 4.15-26.22l-.07-1.75-40.53-31.45-1.33.63A129.8 129.8 0 0 0 0 131.1c0 20.85 5 40.59 13.77 58.78l43.08-32.55z"/>
-                    <path fill="#EB4335" d="M130.55 51.13c24.27 0 40.66 10.47 50 19.25l36.49-35.58C194.73 14 165.35 1 130.55 1 79.82 1 36.08 29.94 14.78 72.23l41.93 32.57c10.54-31.2 39.61-53.67 73.84-53.67z"/>
-                </svg>
-            </span>
-            <input type="text" placeholder="Search Google" id="google-search" autocomplete="off" />
-            <button class="voice-btn" type="button" aria-label="Voice search">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 1 0 6 0V6a3 3 0 0 0-3-3Z" stroke="#2563eb" stroke-width="1.8"/>
-                    <path d="M6 11.5a6 6 0 0 0 12 0" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round"/>
-                    <path d="M12 17.5V21" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round"/>
-                    <path d="M9 21h6" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round"/>
-                </svg>
-            </button>
-        </div>
-        <div id="ghost-status-hint" class="ghost-status-hint" aria-live="polite"></div>
-        <div id="teach-status-hint" class="teach-status-hint" aria-live="polite"></div>
-        <button id="teach-upload-link" class="teach-upload-link" type="button">or teach from a screen recording</button>
+    <div class="hints">
+      <div id="ghost-status-hint" class="ghost-status-hint" aria-live="polite"></div>
+      <div id="teach-status-hint" class="teach-status-hint" aria-live="polite"></div>
+      <button id="teach-upload-link" class="teach-upload-link" type="button">or teach from a screen recording</button>
     </div>
-    <script src="../scripts/voiceInput.js"></script>
-    <script src="../scripts/homeScreen.js"></script>
+
+    <section class="shortcuts" aria-label="Shortcuts">
+      <div id="shortcut-grid" class="shortcut-grid" role="list"></div>
+    </section>
+  </main>
+
+  <!-- ── Add / edit shortcut ── -->
+  <dialog id="shortcut-dialog" class="sheet">
+    <form id="shortcut-form" method="dialog">
+      <h2 class="sheet-title" id="shortcut-dialog-title">Add shortcut</h2>
+      <label class="field">
+        <span>Name</span>
+        <input id="shortcut-name" type="text" maxlength="40" placeholder="e.g. Figma" required />
+      </label>
+      <label class="field">
+        <span>URL</span>
+        <input id="shortcut-url" type="text" placeholder="figma.com" required />
+      </label>
+      <p class="field-error" id="shortcut-error" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn subtle" id="shortcut-cancel">Cancel</button>
+        <button type="submit" class="btn primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="../scripts/voiceInput.js"></script>
+  <script src="../scripts/homeScreen.js"></script>
 </body>
 </html>

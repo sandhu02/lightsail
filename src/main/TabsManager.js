@@ -3,6 +3,13 @@ const { contextMenuFunction } = require('./menus/contextMenu')
 const path = require('path')
 const { _isInternalPage } = require('../utils/_isInternalPage')
 
+// ERR_ABORTED (-3) just means a newer navigation (link click, redirect, back)
+// superseded this load before it finished — normal browser behaviour, not a failure.
+function _logLoadError(url, id, err) {
+  if (err && (err.errno === -3 || err.code === 'ERR_ABORTED')) return
+  console.error(`Failed to load URL ${url} in tab ${id}:`, err)
+}
+
 class TabManager {
   static instances = new Map() // win.id -> TabManager
   static createWindowFn = null
@@ -30,7 +37,9 @@ class TabManager {
     this.toolbarHeight = 64
     this.rightInset = 0
     this.bottomInset = 0
-    this.cachedWallpaper = 'home_wallpaper_3.jpg'
+    this.cachedWallpaper = null  // set by the first Home page from its saved choice
+    this.fullscreenView = null   // tab view currently in HTML fullscreen (e.g. YouTube player)
+    this.wasWindowFullScreen = false
 
     TabManager.instances.set(win.id, this)
     win.on('closed', () => {
@@ -156,6 +165,21 @@ class TabManager {
       }
     })
 
+    // HTML fullscreen (video players): the view normally sits below the toolbar, so
+    // stretch it over the whole window and put the window itself into fullscreen.
+    view.webContents.on('enter-html-full-screen', () => {
+      if (this.win.isDestroyed()) return
+      this.wasWindowFullScreen = this.win.isFullScreen()
+      this.fullscreenView = view
+      this.win.contentView.addChildView(view) // re-adding moves it to the top
+      if (!this.wasWindowFullScreen) this.win.setFullScreen(true)
+      this._resizeView(view)
+    })
+
+    view.webContents.on('leave-html-full-screen', () => {
+      this._exitHtmlFullscreen(view)
+    })
+
     view.webContents.on('page-favicon-updated', (_, favicons) => {
       const tab = this.tabs.get(id)
       if (tab) tab.favicon = favicons[0] || ''
@@ -246,24 +270,24 @@ class TabManager {
     try {
       await tab.view.webContents.loadURL(url)
     } catch (err) {
-      console.error(`Failed to load URL ${url} in tab ${id}:`, err)
+      _logLoadError(url, id, err)
     }
   }
 
   goBack(id) {
     const tab = this.tabs.get(id)
-    const view = tab?.view
-    if (view?.webContents.canGoBack()) {
-      view.webContents.goBack()
+    const history = tab?.view?.webContents.navigationHistory
+    if (history?.canGoBack()) {
+      history.goBack()
     } else if (tab && !_isInternalPage(tab.url)) {
       this.navigateTab(id, this.getHomeUrl())
     }
   }
 
   goForward(id) {
-    const view = this.tabs.get(id)?.view
-    if (view?.webContents.canGoForward()) {
-      view.webContents.goForward()
+    const history = this.tabs.get(id)?.view?.webContents.navigationHistory
+    if (history?.canGoForward()) {
+      history.goForward()
     }
   }
 
@@ -300,9 +324,7 @@ class TabManager {
     this.win.contentView.addChildView(view)
     this._resizeView(view)
 
-    view.webContents.loadURL(finalUrl).catch(err => {
-      console.error(`Failed to load URL ${finalUrl} in tab ${id}:`, err)
-    })
+    view.webContents.loadURL(finalUrl).catch(err => _logLoadError(finalUrl, id, err))
 
     const initialTitle = isInternal ? this._getInternalTabTitle(finalUrl) : 'New Tab'
 
@@ -329,6 +351,12 @@ class TabManager {
   }
 
   switchTab(id) {
+    // Leaving a fullscreen video's tab ends its fullscreen
+    if (this.fullscreenView && this.fullscreenView !== this.tabs.get(id)?.view) {
+      const fsView = this.fullscreenView
+      this._exitHtmlFullscreen(fsView)
+      fsView.webContents.executeJavaScript('document.fullscreenElement && document.exitFullscreen()', true).catch(() => {})
+    }
     for (const [tabId, { view }] of this.tabs) {
       view.setVisible(tabId === id)
     }
@@ -359,6 +387,7 @@ class TabManager {
     this.win.contentView.removeChildView(tab.view)
     tab.view.webContents.destroy()
     this.tabs.delete(id)
+    this._exitHtmlFullscreen(tab.view)
 
     if (this.tabs.size === 0) {
       this.createTab()  // always keep at least one tab
@@ -369,8 +398,21 @@ class TabManager {
     this._send('tab:closed', { id })
   }
 
+  _exitHtmlFullscreen(view) {
+    if (this.fullscreenView !== view) return
+    this.fullscreenView = null
+    if (this.win.isDestroyed()) return
+    if (!this.wasWindowFullScreen && this.win.isFullScreen()) this.win.setFullScreen(false)
+    for (const { view: v } of this.tabs.values()) this._resizeView(v)
+  }
+
   _resizeView(view) {
+    if (!view || this.win.isDestroyed()) return
     const bounds = this.win.getContentBounds()
+    if (view === this.fullscreenView) {
+      view.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height })
+      return
+    }
     const bottomInset = this.bottomInset || 0
     view.setBounds({
         x: this.sidebarWidth,

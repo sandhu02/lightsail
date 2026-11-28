@@ -1,0 +1,213 @@
+/* ══════════════════════════════════════════════════════════════
+   LightSail design system — shared by the shell and every internal page.
+   Palette: Primary #ABD5E9 · Secondary #A6C0F1 · Tertiary #C6A5F1
+            Quaternary #A6F1C9 · Quinary #000000 · Brand red (logo/CTA)
+   Typography: Aeonik (drop font files into assets/fonts/), DM Sans fallback.
+   Theme: <html data-theme="dark|light"> — set by scripts/theme.js
+   ══════════════════════════════════════════════════════════════ */
+
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600;9..40,700&display=swap');
+
+@font-face {
+  font-family: 'Aeonik';
+  src: local('Aeonik Regular'), local('Aeonik-Regular'),
+       url('../../../assets/fonts/Aeonik-Regular.woff2') format('woff2'),
+       url('../../../assets/fonts/Aeonik-Regular.otf') format('opentype'),
+       url('../../../assets/fonts/Aeonik-Regular.ttf') format('opentype');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Aeonik';
+  src: local('Aeonik Medium'), local('Aeonik-Medium'),
+       url('../../../assets/fonts/Aeonik-Medium.woff2') format('woff2'),
+       url('../../../assets/fonts/Aeonik-Medium.otf') format('opentype'),
+       url('../../../assets/fonts/Aeonik-Medium.ttf') format('opentype');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Aeonik';
+  src: local('Aeonik Bold'), local('Aeonik-Bold'),
+       url('../../../assets/fonts/Aeonik-Bold.woff2') format('woff2'),
+       url('../../../assets/fonts/Aeonik-Bold.otf') format('opentype'),
+       url('../../../assets/fonts/Aeonik-Bold.ttf') format('opentype');
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  /* ── Palette (fixed across themes) ── */
+  --c-primary: #ABD5E9;
+  --c-secondary: #A6C0F1;
+  --c-tertiary: #C6A5F1;
+  --c-quaternary: #A6F1C9;
+  --c-quinary: #000000;
+  --c-brand: #D9443F;
+  --c-brand-hover: #E5554F;
+  --c-brand-deep: #A8231F;
+  --on-pastel: #0B0D12;           /* text on any pastel swatch */
+  --on-brand: #FFFFFF;
+
+  /* ── Type ── */
+  --font-sans: 'Aeonik', 'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --fs-xs: 0.72rem;
+  --fs-sm: 0.8rem;
+  --fs-md: 0.88rem;
+  --fs-lg: 1rem;
+  --fs-xl: 1.35rem;
+  --fs-2xl: 1.9rem;
+
+  /* ── Shape & motion ── */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+  --r-pill: 999px;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --transition: 0.24s var(--ease);
+  --fast: 0.15s var(--ease);
+
+  /* ── Dark theme (default) ── */
+  --bg: #1B1D23;
+  --bg-elevated: #202229;
+  --surface: #25272F;
+  --surface-2: #2C2F38;
+  --surface-3: #353844;
+  --border: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --text-primary: #F2F3F5;
+  --text-secondary: #A2A6B1;
+  --text-muted: #6D717D;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.55);
+  --overlay: rgba(8, 9, 12, 0.66);
+  --focus-ring: 0 0 0 3px rgba(171, 213, 233, 0.28);
+
+  /* Semantic */
+  --accent: var(--c-primary);
+  --accent-soft: rgba(171, 213, 233, 0.14);
+  --accent-border: rgba(171, 213, 233, 0.4);
+  --ghost: var(--c-tertiary);
+  --ghost-soft: rgba(198, 165, 241, 0.14);
+  --ghost-border: rgba(198, 165, 241, 0.45);
+  --success: var(--c-quaternary);
+  --success-soft: rgba(166, 241, 201, 0.12);
+  --info: var(--c-secondary);
+  --info-soft: rgba(166, 192, 241, 0.14);
+  --warning: #F1D9A6;
+  --warning-soft: rgba(241, 217, 166, 0.14);
+  --danger: #F08A86;
+  --danger-soft: rgba(240, 138, 134, 0.14);
+  --rec: var(--c-brand);
+  --rec-soft: rgba(217, 68, 63, 0.16);
+  --rec-glow: rgba(217, 68, 63, 0.4);
+
+  /* Legacy aliases (older selectors still reference these) */
+  --glass-bg: var(--surface);
+  --glass-border: var(--border-strong);
+  --glass-hover: var(--surface-2);
+  --accent-glow: var(--accent-border);
+  --rec-bg: var(--rec-soft);
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #F2F3F6;
+  --bg-elevated: #FFFFFF;
+  --surface: #E9EBEF;
+  --surface-2: #E0E3E8;
+  --surface-3: #D5D9E0;
+  --border: rgba(15, 18, 25, 0.06);
+  --border-strong: rgba(15, 18, 25, 0.12);
+  --text-primary: #16181D;
+  --text-secondary: #5A5F6B;
+  --text-muted: #8F94A0;
+  --shadow-sm: 0 1px 2px rgba(15, 18, 25, 0.08);
+  --shadow-md: 0 8px 24px rgba(15, 18, 25, 0.08);
+  --shadow-lg: 0 24px 60px rgba(15, 18, 25, 0.16);
+  --overlay: rgba(20, 22, 28, 0.35);
+  --focus-ring: 0 0 0 3px rgba(77, 140, 172, 0.25);
+
+  /* Pastels are too light to read as text on light surfaces — use deeper tones */
+  --accent: #3F86AA;
+  --accent-soft: rgba(171, 213, 233, 0.45);
+  --accent-border: rgba(63, 134, 170, 0.4);
+  --ghost: #7C4FC2;
+  --ghost-soft: rgba(198, 165, 241, 0.32);
+  --ghost-border: rgba(124, 79, 194, 0.4);
+  --success: #1E8A55;
+  --success-soft: rgba(166, 241, 201, 0.45);
+  --info: #3D63B0;
+  --info-soft: rgba(166, 192, 241, 0.35);
+  --warning: #9A6B12;
+  --warning-soft: rgba(241, 217, 166, 0.5);
+  --danger: #C0332E;
+  --danger-soft: rgba(240, 138, 134, 0.22);
+
+  color-scheme: light;
+}
+
+/* ── Shared primitives ── */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+::selection { background: var(--accent-soft); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 10px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--text-muted); }
+
+/* Bracketed section eyebrow, from the style sheet: [ COLORS ] */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.eyebrow::before { content: '['; color: var(--text-muted); }
+.eyebrow::after { content: ']'; color: var(--text-muted); }
+
+/* Brand logo slot — drop a transparent PNG at assets/images/brand/logo.png */
+.brand-logo {
+  display: inline-block;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.brand-logo.is-fallback { box-shadow: 0 0 0 1px var(--border-strong); }
+
+/* Pastel monogram used when a site/brand icon hasn't been supplied */
+.monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-weight: 700;
+  color: var(--on-pastel);
+  background: var(--c-primary);
+  text-transform: uppercase;
+  user-select: none;
+}
+.monogram[data-tone="1"] { background: var(--c-secondary); }
+.monogram[data-tone="2"] { background: var(--c-tertiary); }
+.monogram[data-tone="3"] { background: var(--c-quaternary); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

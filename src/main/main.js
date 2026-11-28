@@ -13,9 +13,18 @@ app.commandLine.appendSwitch('enable-features', 'WebSpeechAPI')
 let sharedDownloads = null
 
 async function createLightSailWindow(initialUrl = 'src/renderer/components/HomeScreen.html', isGhost = false) {
+  const isMac = process.platform === 'darwin'
   const win = new BrowserWindow({
     width: 1200, height: 800,
-    icon: path.join(__dirname, '../../assets/images/light_sail_logo.jpeg'),
+    minWidth: 640, minHeight: 420,
+    icon: path.join(__dirname, '../../assets/images/brand/logo.png'),
+    backgroundColor: '#1B1D23',
+    // Tabs live in the title bar: hide the native frame and overlay the OS window controls.
+    // The shell keeps the overlay colours in sync with the theme via `window:titlebar-colors`.
+    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
+    ...(isMac
+      ? { trafficLightPosition: { x: 14, y: 16 } }
+      : { titleBarOverlay: { color: '#1B1D23', symbolColor: '#A2A6B1', height: 44 } }),
     webPreferences: { 
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
@@ -46,15 +55,14 @@ async function createLightSailWindow(initialUrl = 'src/renderer/components/HomeS
 TabManager.createWindowFn = createLightSailWindow
 
 app.whenReady().then(async () => {
-  // Grant microphone permission so SpeechRecognition works in the renderer
+  // Grant microphone permission (voice input) and HTML fullscreen (video players like YouTube).
+  const ALLOWED_PERMISSIONS = ['media', 'microphone', 'audioCapture', 'fullscreen']
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    const allowed = ['media', 'microphone', 'audioCapture']
-    callback(allowed.includes(permission))
+    callback(ALLOWED_PERMISSIONS.includes(permission))
   })
 
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
-    const allowed = ['media', 'microphone', 'audioCapture']
-    return allowed.includes(permission)
+    return ALLOWED_PERMISSIONS.includes(permission)
   })
 
   Menu.setApplicationMenu(applicationMenuFunction())

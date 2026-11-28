@@ -1,12 +1,32 @@
 const googleSearchEl = document.getElementById('google-search')
+const searchForm = document.getElementById('search-form')
 const ghostBtn = document.getElementById('ghost-mode-btn')
 const wallpaperLayer = document.getElementById('wallpaper-layer')
 const ghostStatusHint = document.getElementById('ghost-status-hint')
+const WALLPAPER_KEY = 'lightSail-wallpaper'
+const SHORTCUTS_KEY = 'lightSail-shortcuts'
+const MAX_SHORTCUTS = 11 // + the Add tile = 3 rows of 4
 
+window.lightSailTheme?.mountLogo(document.getElementById('home-logo'))
+
+// ── Navigation helper: keeps Ghost Mode semantics when available ──
+function openUrl(url) {
+    if (window.ghostMode?.navigate) {
+        window.ghostMode.navigate(url)
+    } else {
+        window.location.href = url
+    }
+}
+
+// ── Wallpaper ──────────────────────────────────────────────────────
 function applyWallpaper(wallpaper) {
     if (!wallpaperLayer) return
-    const wp = wallpaper || 'home_wallpaper_3.jpg'
-    if (wp.startsWith('file://') || wp.startsWith('data:')) {
+    const wp = wallpaper || 'none'
+    const hasWallpaper = wp !== 'none'
+    document.body.classList.toggle('has-wallpaper', hasWallpaper)
+    if (!hasWallpaper) {
+        wallpaperLayer.style.backgroundImage = ''
+    } else if (wp.startsWith('file://') || wp.startsWith('data:')) {
         wallpaperLayer.style.backgroundImage = `url('${wp}')`
     } else {
         wallpaperLayer.style.backgroundImage = `url('../../../assets/images/${wp}')`
@@ -14,43 +34,31 @@ function applyWallpaper(wallpaper) {
 }
 
 function updateGhostUI(isGhost) {
-    if (isGhost) {
-        document.body.classList.add('ghost-mode-active')
-        if (ghostBtn) {
-            ghostBtn.setAttribute('aria-pressed', 'true')
-            ghostBtn.title = 'Ghost Mode is ON for this tab (Click to disable)'
-        }
-        if (googleSearchEl) {
-            googleSearchEl.placeholder = 'Search Google in Ghost Mode'
-        }
-        if (ghostStatusHint) {
-            ghostStatusHint.textContent = 'Ghost Mode active — history and account data are not saved'
-        }
-    } else {
-        document.body.classList.remove('ghost-mode-active')
-        if (ghostBtn) {
-            ghostBtn.setAttribute('aria-pressed', 'false')
-            ghostBtn.title = 'Ghost Mode is OFF for this tab (Click to enable)'
-        }
-        if (googleSearchEl) {
-            googleSearchEl.placeholder = 'Search Google'
-        }
-        if (ghostStatusHint) {
-            ghostStatusHint.textContent = ''
-        }
+    document.body.classList.toggle('ghost-mode-active', isGhost)
+    if (ghostBtn) {
+        ghostBtn.setAttribute('aria-pressed', String(isGhost))
+        ghostBtn.title = isGhost
+            ? 'Ghost Mode is ON for this tab (Click to disable)'
+            : 'Ghost Mode is OFF for this tab (Click to enable)'
+    }
+    if (googleSearchEl) {
+        googleSearchEl.placeholder = isGhost ? 'Search privately in Ghost Mode' : 'What are you looking for today?'
+    }
+    if (ghostStatusHint) {
+        ghostStatusHint.textContent = isGhost ? 'Ghost Mode active — history and account data are not saved' : ''
     }
 }
 
-// Initial setup
 async function init() {
-    let savedWallpaper = localStorage.getItem('lightSail-wallpaper')
+    let savedWallpaper = null
+    try { savedWallpaper = localStorage.getItem(WALLPAPER_KEY) } catch (_) {}
     if (window.ghostMode?.getSavedWallpaper) {
         try {
             const serverWp = await window.ghostMode.getSavedWallpaper()
             if (serverWp) savedWallpaper = serverWp
         } catch (_) {}
     }
-    applyWallpaper(savedWallpaper || 'home_wallpaper_3.jpg')
+    applyWallpaper(savedWallpaper || 'none')
     if (savedWallpaper && window.ghostMode?.syncWallpaper) {
         window.ghostMode.syncWallpaper(savedWallpaper)
     }
@@ -67,7 +75,13 @@ async function init() {
 
 init()
 
-// Wire ghost toggle button
+// Wallpaper changed in Controls (another tab) → update live
+window.addEventListener('storage', (e) => {
+    if (e.key === WALLPAPER_KEY) applyWallpaper(e.newValue || 'none')
+    if (e.key === SHORTCUTS_KEY) renderShortcuts()
+})
+
+// ── Ghost Mode toggle ──
 if (ghostBtn) {
     ghostBtn.addEventListener('click', async () => {
         ghostBtn.disabled = true
@@ -76,8 +90,7 @@ if (ghostBtn) {
                 const res = await window.ghostMode.toggle()
                 updateGhostUI(Boolean(res?.isGhost))
             } else {
-                const isActive = document.body.classList.toggle('ghost-mode-active')
-                updateGhostUI(isActive)
+                updateGhostUI(!document.body.classList.contains('ghost-mode-active'))
             }
         } catch (err) {
             console.error('Failed to toggle ghost mode:', err)
@@ -87,32 +100,154 @@ if (ghostBtn) {
     })
 }
 
-// Wire search input
-if (googleSearchEl) {
-    googleSearchEl.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            const query = e.target.value.trim()
-            if (!query) return
-            const targetUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`
-            if (window.ghostMode?.navigate) {
-                window.ghostMode.navigate(targetUrl)
-            } else {
-                window.location.href = targetUrl
-            }
-            e.target.value = ''
-        }
-    })
+// ── Search (Enter or the Search button) ──
+function looksLikeUrl(text) {
+    return /^[a-z]+:\/\//i.test(text) || (!/\s/.test(text) && /^[^\s.]+\.[^\s]{2,}/.test(text))
 }
 
-// Wire the voice button to VoiceInputManager
+searchForm?.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const query = googleSearchEl.value.trim()
+    if (!query) { googleSearchEl.focus(); return }
+    const targetUrl = looksLikeUrl(query)
+        ? (/^[a-z]+:\/\//i.test(query) ? query : `https://${query}`)
+        : `https://www.google.com/search?q=${encodeURIComponent(query)}`
+    openUrl(targetUrl)
+    googleSearchEl.value = ''
+})
+
+// ── Voice ──
 const voiceBtn = document.querySelector('.voice-btn')
 if (voiceBtn && googleSearchEl) {
     voiceBtn.addEventListener('click', () => {
-        if (window.voiceInputManager) {
-            window.voiceInputManager.start(googleSearchEl)
-        }
+        window.voiceInputManager?.start(googleSearchEl)
     })
 }
+
+// ── Shortcut tiles ─────────────────────────────────────────────────
+const DEFAULT_SHORTCUTS = [
+    { id: 'youtube', label: 'YouTube', url: 'https://www.youtube.com' },
+    { id: 'github', label: 'GitHub', url: 'https://github.com' },
+    { id: 'chatgpt', label: 'ChatGPT', url: 'https://chatgpt.com' },
+    { id: 'wikipedia', label: 'Wikipedia', url: 'https://www.wikipedia.org' },
+    { id: 'reddit', label: 'Reddit', url: 'https://www.reddit.com' },
+    { id: 'netflix', label: 'Netflix', url: 'https://www.netflix.com' },
+    { id: 'figma', label: 'Figma', url: 'https://www.figma.com' }
+]
+
+function loadShortcuts() {
+    try {
+        const raw = localStorage.getItem(SHORTCUTS_KEY)
+        if (!raw) return DEFAULT_SHORTCUTS.slice()
+        const parsed = JSON.parse(raw)
+        if (!Array.isArray(parsed)) return DEFAULT_SHORTCUTS.slice()
+        return parsed.filter(s => s && typeof s.url === 'string' && /^https?:\/\//i.test(s.url)).slice(0, MAX_SHORTCUTS)
+    } catch (_) {
+        return DEFAULT_SHORTCUTS.slice()
+    }
+}
+
+function saveShortcuts(list) {
+    try { localStorage.setItem(SHORTCUTS_KEY, JSON.stringify(list)) } catch (_) {}
+}
+
+function renderShortcuts() {
+    const grid = document.getElementById('shortcut-grid')
+    if (!grid) return
+    const shortcuts = loadShortcuts()
+    grid.innerHTML = ''
+
+    shortcuts.forEach((item, index) => {
+        const tile = document.createElement('div')
+        tile.className = 'tile'
+        tile.setAttribute('role', 'listitem')
+
+        const link = document.createElement('a')
+        link.className = 'tile-link'
+        link.href = item.url
+        link.title = item.url
+        link.addEventListener('click', (e) => { e.preventDefault(); openUrl(item.url) })
+
+        const icon = document.createElement('span')
+        icon.className = 'tile-icon'
+        const label = document.createElement('span')
+        label.className = 'tile-label'
+        label.textContent = item.label
+        link.append(icon, label)
+
+        const remove = document.createElement('button')
+        remove.type = 'button'
+        remove.className = 'tile-remove'
+        remove.title = `Remove ${item.label}`
+        remove.setAttribute('aria-label', `Remove ${item.label}`)
+        remove.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+        remove.addEventListener('click', () => {
+            const next = loadShortcuts()
+            next.splice(index, 1)
+            saveShortcuts(next)
+            renderShortcuts()
+        })
+
+        tile.append(link, remove)
+        grid.appendChild(tile)
+        window.lightSailTheme?.mountSiteIcon(icon, { ...item, size: 36 })
+    })
+
+    if (shortcuts.length < MAX_SHORTCUTS) {
+        const tile = document.createElement('div')
+        tile.className = 'tile'
+        tile.setAttribute('role', 'listitem')
+        tile.innerHTML = `
+            <button type="button" class="tile-add">
+                <span class="tile-icon"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1.5v11M1.5 7h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>
+                <span class="tile-label">Add</span>
+            </button>`
+        tile.querySelector('.tile-add').addEventListener('click', openShortcutDialog)
+        grid.appendChild(tile)
+    }
+}
+
+// ── Add-shortcut dialog ──
+const shortcutDialog = document.getElementById('shortcut-dialog')
+const shortcutForm = document.getElementById('shortcut-form')
+const shortcutName = document.getElementById('shortcut-name')
+const shortcutUrl = document.getElementById('shortcut-url')
+const shortcutError = document.getElementById('shortcut-error')
+
+function openShortcutDialog() {
+    if (!shortcutDialog) return
+    shortcutForm.reset()
+    shortcutError.hidden = true
+    shortcutDialog.showModal()
+    shortcutName.focus()
+}
+
+document.getElementById('shortcut-cancel')?.addEventListener('click', () => shortcutDialog.close())
+
+shortcutForm?.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const label = shortcutName.value.trim()
+    let raw = shortcutUrl.value.trim()
+    if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`
+    let url
+    try {
+        url = new URL(raw)
+        if (!url.hostname.includes('.')) throw new Error('bad host')
+    } catch (_) {
+        shortcutError.textContent = 'Enter a valid web address, like figma.com'
+        shortcutError.hidden = false
+        shortcutUrl.focus()
+        return
+    }
+    const list = loadShortcuts()
+    list.push({ label: label || url.hostname.replace(/^www\./, ''), url: url.href })
+    saveShortcuts(list.slice(0, MAX_SHORTCUTS))
+    shortcutDialog.close()
+    renderShortcuts()
+})
+
+renderShortcuts()
+
 // ── Teach Mode toggle ──────────────────────────────────────────────
 const teachBtn = document.getElementById('teach-mode-btn')
 const teachHint = document.getElementById('teach-status-hint')
@@ -127,6 +262,8 @@ function renderTeachUI() {
 
     document.body.classList.toggle('teach-mode-active', recordingHere)
     teachBtn.setAttribute('aria-pressed', String(recordingHere))
+    const teachLabel = document.getElementById('teach-mode-label')
+    if (teachLabel) teachLabel.textContent = recordingHere ? 'Recording · Finish' : 'Teach Mode'
     teachBtn.disabled = isGhost || busyElsewhere
     if (ghostBtn) ghostBtn.disabled = recordingHere
 
@@ -145,8 +282,6 @@ function renderTeachUI() {
         teachHint.textContent = 'Teach Mode is recording in another tab.'
     } else if (teachState.state === 'analyzing') {
         teachHint.textContent = 'Analyzing your last recording — see the Tasks screen.'
-    } else if (!isGhost) {
-        teachHint.textContent = ''
     } else {
         teachHint.textContent = ''
     }

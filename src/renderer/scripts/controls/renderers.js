@@ -17,6 +17,52 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;')
 }
 
+const BUILT_IN_WALLPAPERS = [
+  { value: 'home_wallpaper_1.jpg', label: 'Wheat' },
+  { value: 'home_wallpaper_2.jpg', label: 'Jet' },
+  { value: 'home_wallpaper_3.jpg', label: 'Bliss' }
+]
+
+function isCustomWallpaper(value) {
+  return typeof value === 'string' && (value.startsWith('file://') || value.startsWith('data:'))
+}
+
+// Wallpaper picker: None · built-ins · Custom — each card previews its image.
+function wallpaperCards(current) {
+  const selected = current || 'none'
+  const custom = isCustomWallpaper(selected)
+  const img = src => `<img class="wallpaper-thumb" src="${escapeHtml(src)}" alt="" draggable="false" />`
+  const card = ({ value, label, preview = '', variant = '', isSelected }) => `
+    <button type="button" class="wallpaper-card ${variant}" data-wallpaper="${value}" aria-pressed="${isSelected}" title="${label}">
+      ${preview}
+      <span class="wallpaper-check" aria-hidden="true">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="wallpaper-name">${label}</span>
+    </button>`
+
+  const addIcon = `<span class="wallpaper-add" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>`
+
+  return `
+    <div class="wallpaper-grid" role="group" aria-label="Wallpaper">
+      ${card({ value: 'none', label: 'None', variant: 'is-none', isSelected: selected === 'none' })}
+      ${BUILT_IN_WALLPAPERS.map(wp => card({
+        value: wp.value,
+        label: wp.label,
+        preview: img('../../../assets/images/' + wp.value),
+        variant: 'has-image',
+        isSelected: selected === wp.value
+      })).join('')}
+      ${card({
+        value: 'custom',
+        label: custom ? 'Custom · Change' : 'Custom',
+        preview: custom ? img(selected) : addIcon,
+        variant: custom ? 'has-image' : 'is-empty',
+        isSelected: custom
+      })}
+    </div>`
+}
+
 function formatBytes(bytes) {
   if (bytes === 0) return '0 B'
   const k = 1024
@@ -117,10 +163,10 @@ export const sectionRenderers = {
       .map(item => `
         <div class="list-item">
           <div class="meta">
-            <span class="label">${item.title}</span>
-            <span class="hint">${item.url}</span>
+            <span class="label">${escapeHtml(item.title || item.url)}</span>
+            <span class="hint">${escapeHtml(item.url)}</span>
           </div>
-          <span class="hint">${formatTimestamp(item.timestamp)}</span>
+          <span class="hint">${escapeHtml(formatTimestamp(item.timestamp))}</span>
         </div>
       `)
       .join('')
@@ -129,7 +175,7 @@ export const sectionRenderers = {
       'History',
       'Review recently visited pages and clear history.',
       `
-        <div class="stack">${items}</div>
+        ${items ? `<div class="stack">${items}</div>` : '<div class="empty-note">No browsing history yet.</div>'}
         <div class="row">
           <div class="meta">
             <span class="label">Want to clear history?</span>
@@ -158,14 +204,14 @@ export const sectionRenderers = {
         return `
           <div class="list-item">
             <div class="meta">
-              <span class="label">${item.fileName}</span>
-              <span class="hint">${sizeText} • ${item.state}</span>
+              <span class="label">${escapeHtml(item.fileName)}</span>
+              <span class="hint">${sizeText} • ${escapeHtml(item.state)}</span>
             </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <div class="progress-bar" style="flex: 1; height: 4px; background: #e0e0e0; border-radius: 2px;">
-                <div class="progress-fill" style="height: 100%; background: #007acc; border-radius: 2px; width: ${progress}%; transition: width 0.3s ease;"></div>
+            <div class="download-progress">
+              <div class="progress-bar">
+                <div class="progress-fill" style="width: ${progress}%;"></div>
               </div>
-              <span class="hint" style="min-width: 40px;">${progressText}</span>
+              <span class="hint progress-text">${progressText}</span>
               ${actionButton}
               <button class="btn subtle download-cancel-button" data-download-id="${item.id}" type="button">Cancel</button>
             </div>
@@ -178,10 +224,10 @@ export const sectionRenderers = {
       .map(item => `
         <div class="list-item">
           <div class="meta">
-            <span class="label">${item.file}</span>
-            <span class="hint">${item.size} • ${item.status}</span>
+            <span class="label">${escapeHtml(item.file)}</span>
+            <span class="hint">${escapeHtml(item.size)} • ${escapeHtml(item.status)}</span>
           </div>
-          <button class="btn subtle download-show-button" data-save-path="${item.savePath}" type="button">Show</button>
+          <button class="btn subtle download-show-button" data-save-path="${escapeHtml(item.savePath)}" type="button">Show</button>
         </div>
       `)
       .join('')
@@ -192,6 +238,7 @@ export const sectionRenderers = {
       `
         ${activeItems ? `<div class="stack">${activeItems}</div>` : ''}
         ${completedItems ? `<div class="stack">${completedItems}</div>` : ''}
+        ${!activeItems && !completedItems ? '<div class="empty-note">No downloads yet.</div>' : ''}
         ${rowTemplate('Default download location', 'Choose where files are stored.', '<button class="btn subtle" type="button">Change Folder</button>')}
         ${rowTemplate('Delete download history', 'Deleting download history will remove all records of downloaded files.', '<button id="clear-downloads-button" class="btn subtle" type="button">Delete</button>')}
       `
@@ -213,31 +260,24 @@ export const sectionRenderers = {
     'Personalize the browser with your preferred look.',
     `
       ${rowTemplate(
-        'Theme mode',
-        'Apply a light, dark, or system theme.',
+        'Theme',
+        'Applies to every tab instantly. System follows your OS setting.',
         `
-          <select id="theme-select">
-            <option ${state.appearance.theme === 'System' ? 'selected' : ''}>System</option>
-            <option ${state.appearance.theme === 'Light' ? 'selected' : ''}>Light</option>
-            <option ${state.appearance.theme === 'Dark' ? 'selected' : ''}>Dark</option>
-          </select>
-        `
-      )}
-      ${rowTemplate(
-        'Wallpaper',
-        'Set the Home screen background style.',
-        `
-          <div style="display: flex; gap: 8px; align-items: center;">
-            <select id="wallpaper-select">
-              <option value="home_wallpaper_1.jpg" ${state.appearance.wallpaper === 'home_wallpaper_1.jpg' ? 'selected' : ''}>Wheat</option>
-              <option value="home_wallpaper_2.jpg" ${state.appearance.wallpaper === 'home_wallpaper_2.jpg' ? 'selected' : ''}>Jet</option>
-              <option value="home_wallpaper_3.jpg" ${state.appearance.wallpaper === 'home_wallpaper_3.jpg' ? 'selected' : ''}>Bliss</option>
-              <option value="custom" ${state.appearance.wallpaper.startsWith('file://') || state.appearance.wallpaper.startsWith('data:') ? 'selected' : ''}>Custom...</option>
-            </select>
-            <input type="file" id="custom-wallpaper-input" accept="image/*" style="display: none;" />
+          <div class="segmented" role="group" aria-label="Theme">
+            ${['system', 'light', 'dark'].map(value => `
+              <button type="button" data-theme-choice="${value}" aria-pressed="${state.appearance.theme === value}">${value[0].toUpperCase() + value.slice(1)}</button>
+            `).join('')}
           </div>
         `
       )}
+      <div class="row">
+        <div class="meta">
+          <span class="label">Wallpaper</span>
+          <span class="hint">Set the Home screen background. None keeps the clean solid look.</span>
+          ${wallpaperCards(state.appearance.wallpaper)}
+          <input type="file" id="custom-wallpaper-input" accept="image/*" hidden />
+        </div>
+      </div>
     `
   ),
 
@@ -282,8 +322,8 @@ export const sectionRenderers = {
       .map(item => `
         <div class="list-item">
           <div class="meta">
-            <span class="label">${item.title}</span>
-            <span class="hint">${item.url}</span>
+            <span class="label">${escapeHtml(item.title)}</span>
+            <span class="hint">${escapeHtml(item.url)}</span>
           </div>
           <button class="btn subtle" type="button">Open</button>
         </div>

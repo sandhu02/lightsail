@@ -1,47 +1,27 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&display=swap');
-
-/* Tasks screen — separate document, so the design tokens from main.css are repeated here */
+/* Tasks screen. Design tokens come from theme.css (linked before this file). */
 :root {
-  --bg: #080c14;
-  --glass-bg: rgba(255, 255, 255, 0.06);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-hover: rgba(255, 255, 255, 0.10);
-  --accent: #4f9eff;
-  --accent-glow: rgba(79, 158, 255, 0.35);
-  --accent-bg: rgba(79, 158, 255, 0.12);
-  --text-primary: rgba(255, 255, 255, 0.92);
-  --text-secondary: rgba(255, 255, 255, 0.50);
-  --text-muted: rgba(255, 255, 255, 0.30);
-  --success: #4ade80;
-  --rec: #ff5c5c;
-  --rec-glow: rgba(255, 92, 92, 0.35);
-  --rec-bg: rgba(255, 92, 92, 0.10);
-  --overlay-bg: rgba(4, 7, 14, 0.72);
-  --dialog-bg: rgba(16, 22, 36, 0.92);
-  --radius: 14px;
-  --transition: 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+  /* Local aliases kept so the rules below read as before */
+  --accent-bg: var(--accent-soft);
+  --overlay-bg: var(--overlay);
+  --dialog-bg: var(--bg-elevated);
+  --radius: var(--r-lg);
 }
-
-*, *::before, *::after { box-sizing: border-box; }
-
-[hidden] { display: none !important; }
 
 body {
   margin: 0;
   min-height: 100vh;
-  font-family: 'DM Sans', system-ui, sans-serif;
-  background:
-    radial-gradient(ellipse 80% 60% at 20% 10%, rgba(30, 80, 200, 0.18) 0%, transparent 60%),
-    radial-gradient(ellipse 60% 70% at 80% 85%, rgba(80, 30, 180, 0.14) 0%, transparent 60%),
-    var(--bg);
-  background-attachment: fixed;
+  font-family: var(--font-sans);
+  background: var(--bg);
   color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
 }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .tasks-page {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 32px 28px 48px;
+  padding: 40px 32px 56px;
 }
 
 .tasks-header {
@@ -53,40 +33,45 @@ body {
 }
 
 .tasks-header h1 {
-  margin: 0;
-  font-size: 1.7rem;
-  font-weight: 600;
+  margin: 10px 0 0;
+  font-size: var(--fs-2xl);
+  font-weight: 500;
+  letter-spacing: -0.02em;
 }
 
 .tasks-header p {
   margin: 6px 0 0;
   color: var(--text-secondary);
-  font-size: 0.92rem;
+  font-size: var(--fs-md);
 }
 
-.tasks-toolbar { margin: 22px 0 18px; }
+.tasks-toolbar { margin: 26px 0 20px; }
 
 .search-input,
 .field input {
   width: 100%;
-  height: 38px;
-  padding: 0 14px;
-  border-radius: 10px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
+  height: 40px;
+  padding: 0 16px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: var(--surface);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: var(--fs-md);
   outline: none;
-  transition: border-color var(--transition), box-shadow var(--transition);
+  transition: border-color var(--fast), box-shadow var(--fast);
 }
 
-.search-input { max-width: 340px; border-radius: 20px; }
+.search-input { max-width: 360px; border-radius: var(--r-pill); padding-left: 40px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23888c97' stroke-width='1.8' stroke-linecap='round' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 15px center;
+}
 
 .search-input:focus,
 .field input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-bg);
+  border-color: var(--accent-border);
+  box-shadow: var(--focus-ring);
 }
 
 .search-input::placeholder,
@@ -97,33 +82,32 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 17px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
+  height: 36px;
+  padding: 0 18px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: var(--surface-2);
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--transition), border-color var(--transition), box-shadow var(--transition);
+  transition: background var(--fast), filter var(--fast);
   white-space: nowrap;
 }
 
-.btn:hover { background: var(--glass-hover); }
+.btn:hover { background: var(--surface-3); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 
 .btn.primary {
-  background: var(--accent-bg);
-  border-color: var(--accent-glow);
-  color: var(--accent);
+  background: var(--c-brand);
+  color: var(--on-brand);
 }
 
-.btn.primary:hover { box-shadow: 0 0 14px var(--accent-bg); border-color: var(--accent); }
+.btn.primary:hover { background: var(--c-brand-hover); }
 
-.btn.danger { color: var(--rec); border-color: var(--rec-glow); }
-.btn.danger:hover { background: var(--rec-bg); }
+.btn.danger { background: var(--danger-soft); color: var(--danger); }
+.btn.danger:hover { filter: brightness(1.1); }
 
 .btn.small { height: 28px; padding: 0 10px; font-size: 0.8rem; }
 
@@ -155,20 +139,18 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 16px;
+  padding: 18px;
   border-radius: var(--radius);
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  transition: border-color var(--transition), background var(--transition);
+  border: 1px solid transparent;
+  background: var(--surface);
+  transition: border-color var(--fast), background var(--fast);
 }
 
-.task-card:hover { border-color: rgba(255, 255, 255, 0.2); }
+.task-card:hover { background: var(--surface-2); }
 
 .task-card.is-running {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-glow), 0 0 22px var(--accent-bg);
+  border-color: var(--accent-border);
+  box-shadow: var(--focus-ring);
 }
 
 .task-title-row {
@@ -249,7 +231,7 @@ body {
   border: 1px solid var(--glass-border);
   background: var(--dialog-bg);
   backdrop-filter: blur(20px);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-md);
 }
 
 .task-menu button {
@@ -356,7 +338,7 @@ body {
   border-radius: 18px;
   border: 1px solid var(--glass-border);
   background: var(--dialog-bg);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-lg);
 }
 
 .dialog-header { padding: 18px 22px 0; }
