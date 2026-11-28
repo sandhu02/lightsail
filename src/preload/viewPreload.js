@@ -100,6 +100,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   }
 })
 
+// ── History + bookmarks: internal pages only (main also rejects other senders) ──
+if (isInternalPage()) {
+  contextBridge.exposeInMainWorld('lightSailHistory', {
+    list: (opts) => ipcRenderer.invoke('history:list', opts || {}),
+    remove: (id) => ipcRenderer.invoke('history:delete', id),
+    clear: () => ipcRenderer.invoke('history:clear'),
+    smartSearch: (query) => ipcRenderer.invoke('history:smart-search', query),
+    onChanged: (cb) => ipcRenderer.on('history:changed', () => cb())
+  })
+
+  contextBridge.exposeInMainWorld('bookmarks', {
+    list: () => ipcRenderer.invoke('bookmarks:list'),
+    add: (bookmark) => ipcRenderer.invoke('bookmarks:add', bookmark),
+    remove: (id) => ipcRenderer.invoke('bookmarks:remove', id),
+    update: (id, changes) => ipcRenderer.invoke('bookmarks:update', { id, ...changes }),
+    onChanged: (cb) => ipcRenderer.on('bookmarks:changed', (_, items) => cb(items))
+  })
+}
+
 // ── Teach Mode: bridges for internal pages (Home / Tasks) ─────────────────────
 if (isInternalPage()) {
   contextBridge.exposeInMainWorld('teach', {

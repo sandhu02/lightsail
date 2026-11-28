@@ -43,7 +43,7 @@ body.has-wallpaper:not(.ghost-mode-active) {
   --surface: color-mix(in srgb, var(--bg) 62%, transparent);
   --surface-2: color-mix(in srgb, var(--bg) 78%, transparent);
 }
-body.has-wallpaper:not(.ghost-mode-active) :is(.search-box, .tile, .rail-app, .mode-pill) {
+body.has-wallpaper:not(.ghost-mode-active) :is(.search-box, .tile, .rail-app, .rail-head, .mode-pill, .corner-btn) {
   backdrop-filter: blur(18px) saturate(1.3);
 }
 
@@ -380,7 +380,76 @@ body.teach-mode-active .teach-upload-link { display: none; }
 .rail-apps {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 12px;
+  /* Leave room for the header icon and the Controls button below */
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+  padding: 4px;
+  scrollbar-width: none;
+}
+.rail-apps::-webkit-scrollbar { display: none; }
+
+.rail-head {
+  margin-bottom: 14px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  background: transparent;
+  text-decoration: none;
+  transition: background var(--fast), color var(--fast);
+}
+.rail-head:hover { background: var(--surface); color: var(--text-primary); }
+
+.rail-app { flex-shrink: 0; position: relative; }
+.rail-app .monogram { border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.rail-empty {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--border-strong);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── History + Tasks (bottom-right corner) ── */
+.corner-actions {
+  position: fixed;
+  z-index: 2;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.corner-btn {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  transition: background var(--fast), color var(--fast), transform var(--fast);
+}
+.corner-btn:hover { background: var(--surface-2); color: var(--text-primary); transform: scale(1.06); }
+/* Icon-only buttons; the label stays for screen readers (title gives the tooltip) */
+.corner-btn span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .rail-app {

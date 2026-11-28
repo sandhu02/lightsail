@@ -11,16 +11,14 @@
 <body>
   <div id="wallpaper-layer" class="wallpaper-layer" aria-hidden="true"></div>
 
-  <!-- ── Quick-app rail (left) ── -->
-  <aside class="quick-rail" aria-label="Quick apps">
-    <nav class="rail-apps">
-      <a class="rail-app" href="TasksScreen.html" title="Tasks" aria-label="Open Tasks">
-        <svg width="20" height="20" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <rect x="2" y="2.5" width="12" height="11" rx="3" stroke="currentColor" stroke-width="1.3"/>
-          <path d="M6.6 5.9 10 8l-3.4 2.1V5.9Z" fill="currentColor"/>
-        </svg>
-      </a>
-    </nav>
+  <!-- ── Bookmarks rail (left) ── -->
+  <aside class="quick-rail" aria-label="Bookmarks">
+    <a class="rail-head" href="BookmarksScreen.html" title="All bookmarks" aria-label="Open all bookmarks">
+      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M4 2.2h8a.8.8 0 0 1 .8.8v11l-4.8-3-4.8 3V3a.8.8 0 0 1 .8-.8Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+      </svg>
+    </a>
+    <nav class="rail-apps" id="rail-bookmarks" aria-label="Bookmarked sites"></nav>
     <a class="rail-settings" href="ControlsScreen.html" title="Controls" aria-label="Open Controls">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" stroke="currentColor" stroke-width="1.7"/>
@@ -28,6 +26,23 @@
       </svg>
     </a>
   </aside>
+
+  <!-- ── History + Tasks (bottom-right) ── -->
+  <nav class="corner-actions" aria-label="History and tasks">
+    <a class="corner-btn" href="HistoryScreen.html" title="Browsing, search and download history">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4h4"/><path d="M12 7.5V12l3 2"/>
+      </svg>
+      <span>History</span>
+    </a>
+    <a class="corner-btn" href="TasksScreen.html" title="Saved Teach Mode tasks">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2.5" width="12" height="11" rx="3" stroke="currentColor" stroke-width="1.3"/>
+        <path d="M6.6 5.9 10 8l-3.4 2.1V5.9Z" fill="currentColor"/>
+      </svg>
+      <span>Tasks</span>
+    </a>
+  </nav>
 
   <main class="home">
     <!-- Logo slot: add assets/images/brand/logo.png (transparent, ≥256px) to replace the fallback -->

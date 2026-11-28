@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>History</title>
+  <script src="../scripts/theme.js"></script>
+  <link rel="stylesheet" href="../styles/theme.css">
+  <link rel="stylesheet" href="../styles/library.css">
+</head>
+<body>
+  <main class="library-page">
+    <header class="library-header">
+      <div>
+        <span class="eyebrow">Library</span>
+        <h1>History</h1>
+        <p>Pages you visited, things you searched and files you downloaded.</p>
+      </div>
+      <button type="button" class="btn danger" id="clear-btn">Clear history</button>
+    </header>
+
+    <!-- Smart search: typing filters instantly, Enter asks AI -->
+    <form class="smart-search" id="smart-form" role="search" autocomplete="off">
+      <span class="smart-icon" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 1.5 9.4 5.6 13.5 7 9.4 8.4 8 12.5 6.6 8.4 2.5 7l4.1-1.4L8 1.5Z" fill="currentColor"/><path d="M13 11.2l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6.6-1.6Z" fill="currentColor"/></svg>
+      </span>
+      <input type="text" id="smart-input" aria-label="Search history or ask a question" placeholder="Search, or ask — “what did I download on Dec 23?”" />
+      <button type="button" class="smart-clear" id="smart-clear" aria-label="Clear search" title="Clear" hidden>
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+      <button type="button" class="smart-voice" id="smart-voice" aria-label="Voice input" title="Voice input">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 1 0 6 0V6a3 3 0 0 0-3-3Z" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M6 11.5a6 6 0 0 0 12 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M12 17.5V21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button type="submit" class="smart-submit" id="smart-submit">Ask AI</button>
+    </form>
+    <div class="smart-examples" id="smart-examples" aria-label="Example questions">
+      <button type="button" class="chip" data-example="What did I download yesterday?">What did I download yesterday?</button>
+      <button type="button" class="chip" data-example="When did I last search about ferrari and what did I search?">When did I search about ferrari?</button>
+      <button type="button" class="chip" data-example="Which YouTube videos did I watch this week?">YouTube videos this week</button>
+    </div>
+
+    <!-- AI answer -->
+    <section class="answer-card" id="answer-card" hidden aria-live="polite">
+      <div class="answer-head">
+        <span class="answer-spark" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 1.5 9.4 5.6 13.5 7 9.4 8.4 8 12.5 6.6 8.4 2.5 7l4.1-1.4L8 1.5Z" fill="currentColor"/></svg></span>
+        <span class="answer-question" id="answer-question"></span>
+        <button type="button" class="icon-btn" id="answer-close" aria-label="Close answer" title="Back to history">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <p class="answer-text" id="answer-text"></p>
+      <p class="answer-meta" id="answer-meta"></p>
+    </section>
+
+    <nav class="segments" id="segments" role="tablist" aria-label="History type">
+      <button type="button" role="tab" class="segment" data-kind="all">All</button>
+      <button type="button" role="tab" class="segment" data-kind="sites">Sites</button>
+      <button type="button" role="tab" class="segment" data-kind="searches">Searches</button>
+      <button type="button" role="tab" class="segment" data-kind="downloads">Downloads</button>
+    </nav>
+
+    <section id="active-downloads" class="day-group" hidden aria-label="Downloads in progress"></section>
+    <section id="history-list" class="history-list" aria-live="polite"></section>
+    <div class="list-footer">
+      <button type="button" class="btn" id="more-btn" hidden>Show more</button>
+    </div>
+  </main>
+
+  <script src="../scripts/voiceInput.js"></script>
+  <script src="../scripts/historyScreen.js"></script>
+</body>
+</html>

@@ -29,6 +29,8 @@ lightSail/
 │   │   ├── ipcHandlers.js         # All IPC channel registrations
 │   │   ├── TabsManager.js         # Multi-tab BrowserView management
 │   │   ├── DownloadManager.js     # File download tracking
+│   │   ├── HistoryManager.js      # Persistent visit/search history (electron-store history.json)
+│   │   ├── BookmarkManager.js     # Bookmarks (electron-store bookmarks.json)
 │   │   ├── menus/applicationMenu.js
 │   │   └── ai/
 │   │       ├── settings/
@@ -117,6 +119,21 @@ All IPC is registered in `src/main/ipcHandlers.js` and bridged through `src/prel
 |---|---|---|
 | `auth:start` | send | Open OAuth popup window |
 | `auth:success` / `auth:error` | on | Auth result callbacks |
+
+### History + Bookmarks
+All handlers live in `registerHistoryAndBookmarkHandlers()` and reject non-`file://` senders. Internal pages get `window.lightSailHistory` + `window.bookmarks` from `viewPreload.js`; the shell gets `window.bookmarks` (list/toggleActive/onChanged) from `preload.js`.
+
+| Channel | Type | Description |
+|---|---|---|
+| `history:list` / `history:delete` / `history:clear` | invoke | Visits + searches (`type: visit|search`, search entries carry `query`/`engine`) |
+| `history:smart-search` | invoke | Natural-language question → `{ answer, results, usedAi, notice }` (`ai/features/history_search/`) |
+| `history:changed` | on | Debounced "history updated" ping |
+| `bookmarks:list/add/remove/update` | invoke | Bookmark CRUD |
+| `bookmarks:toggle-active` | invoke | Toolbar star: bookmark / un-bookmark the sender window's active tab |
+| `bookmarks:changed` | on | Full list after every change |
+
+- History is recorded in `TabsManager` on `did-navigate` / `did-navigate-in-page`; ghost tabs and `file://` pages are never recorded.
+- Smart search: the LLM only sees the question when planning a filter (types, keywords, local date range); filtering is local; at most 40 matching records go to the answer step. Uses the main provider if it's Gemini/OpenAI with a key, else any saved Gemini/OpenAI key, else a local rule-based parser.
 
 ### `window.teach` / `window.workflows` (Teach Mode)
 Exposed by `viewPreload.js` on internal (`file://`) pages only; the shell gets `window.teach` (getState/finish/cancel/onState) and `window.workflowEvents` from `preload.js`. All handlers are in `registerTeachModeHandlers()` in `ipcHandlers.js` and reject non-`file://` senders.
@@ -210,6 +227,10 @@ window.voiceInputManager.stop()
 - `ask-ai-open` — slides in Ask AI panel (right), shifts main content
 - `auto-nav-mode` — switches the Ask AI side panel input between page Q&A and Auto Navigate
 
+**Internal pages are single-instance.** `TabsManager._findInternalTab()` keys them by file name (Home is exempt). `createTab`, `navigateTab` and in-page link clicks (`will-navigate`) switch to the open tab instead of opening another one; a `#section` in the requested URL is followed (e.g. toolbar Downloads → `HistoryScreen.html#downloads`).
+
+**Entry points:** toolbar ☆ = bookmark the page, ⬇ = History → Downloads, bookmark icon = Bookmarks screen. Home: bookmarks rail on the left (Controls gear at its foot), History + Tasks bottom-right. Controls no longer contains History, Downloads or Bookmarks.
+
 ---
 
 ## Running the App
@@ -264,4 +285,6 @@ Electron loads files directly from `src/` — no bundler/transpiler required.
 
 7. **Tab preloads are sandboxed** — `viewPreload.js` can only `require('electron')`, so the Teach Mode recorder lives inline in it.
 
-8. **Shell overlays sit behind tab views** — anything modal (e.g. the Teach Mode review dialog) must be rendered inside an internal page (Tasks screen), not in `index.html`.
+8. **Don't redeclare bridged globals** — a top-level `let bookmarks` / `const downloads` in a page script collides with the contextBridge global of the same name and the whole script fails to run.
+
+9. **Shell overlays sit behind tab views** — anything modal (e.g. the Teach Mode review dialog) must be rendered inside an internal page (Tasks screen), not in `index.html`.

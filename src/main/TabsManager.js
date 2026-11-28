@@ -13,6 +13,7 @@ function _logLoadError(url, id, err) {
 class TabManager {
   static instances = new Map() // win.id -> TabManager
   static createWindowFn = null
+  static history = null         // shared HistoryManager (set in main.js)
 
   static forWebContents(webContents) {
     if (!webContents) return null
@@ -82,39 +83,57 @@ class TabManager {
     if (url.includes('ControlsScreen.html')) return 'Controls'
     if (url.includes('ProfileScreen.html')) return 'Profile'
     if (url.includes('TasksScreen.html')) return 'Tasks'
+    if (url.includes('HistoryScreen.html')) return 'History'
+    if (url.includes('BookmarksScreen.html')) return 'Bookmarks'
     return 'New Tab'
   }
 
-  getBrowsingHistory() {
-    const history = []
-    for (const [tabId, tab] of this.tabs.entries()) {
-      // In ghost mode, history is never tracked or returned
-      if (tab.isGhost) {
-        continue
-      }
-      const { view } = tab
-      try {
-        const navHistory = view.webContents.navigationHistory
-        const length = navHistory.length()
-        
-        if (length > 0) {
-          for (let i = 0; i < length; i++) {
-            const entry = navHistory.getEntryAtIndex(i)
-            if (entry && entry.url && !_isInternalPage(entry.url)) {
-              history.push({
-                tabId: tabId,
-                title: entry.title || 'Untitled',
-                url: entry.url,
-                timestamp: Date.now()
-              })
-            }
-          }
-        }
-      } catch (error) {
-        console.error(`Failed to get history for tab ${tabId}:`, error)
-      }
+  /** Active tab's page, for the shell's bookmark star. */
+  getActiveTabInfo() {
+    const tab = this.tabs.get(this.activeTabId)
+    if (!tab) return null
+    const url = tab.view?.webContents?.getURL() || tab.url || ''
+    return { id: this.activeTabId, url, title: tab.title || '', favicon: tab.favicon || '', isGhost: Boolean(tab.isGhost) }
+  }
+
+  // ── Single-instance internal pages (Controls, History, Bookmarks, Tasks, Profile) ──
+
+  /** File name of a single-instance internal page, or null (web pages and Home can repeat). */
+  _internalPageKey(url) {
+    if (typeof url !== 'string' || !url.startsWith('file://')) return null
+    const clean = url.split(/[?#]/)[0]
+    const name = clean.slice(clean.lastIndexOf('/') + 1)
+    if (!name || name === 'HomeScreen.html' || name === 'index.html') return null
+    return name
+  }
+
+  _findInternalTab(key, exceptId = null) {
+    if (!key) return null
+    for (const [id, tab] of this.tabs) {
+      if (id === exceptId) continue
+      const current = tab.view?.webContents?.getURL() || tab.url
+      if (this._internalPageKey(current) === key || this._internalPageKey(tab.url) === key) return id
     }
-    return history
+    return null
+  }
+
+  /** Switch to an already-open internal page; follow a #section in the requested URL. */
+  _focusInternalTab(id, requestedUrl) {
+    this.switchTab(id)
+    const hash = requestedUrl.split('#')[1] || ''
+    const view = this.tabs.get(id)?.view
+    if (!hash || !view) return
+    const currentHash = view.webContents.getURL().split('#')[1] || ''
+    if (currentHash !== hash) {
+      view.webContents.loadURL(requestedUrl).catch(err => _logLoadError(requestedUrl, id, err))
+    }
+  }
+
+  _recordHistory(id, view, url) {
+    const tab = this.tabs.get(id)
+    if (!TabManager.history || !tab || tab.isGhost || tab.isGhostPartition) return
+    if (tab.view !== view || _isInternalPage(url)) return
+    TabManager.history.recordVisit({ webContentsId: view.webContents.id, url })
   }
 
   _attachViewEvents(id, view) {
@@ -146,6 +165,10 @@ class TabManager {
       const tab = this.tabs.get(id)
       if (tab) tab.title = displayTitle
 
+      if (!_isInternalPage(currentUrl) && tab && !tab.isGhost && !tab.isGhostPartition) {
+        TabManager.history?.updateTitle({ webContentsId: view.webContents.id, url: currentUrl, title })
+      }
+
       this._send('tab:title', { id, title: displayTitle })
     })
 
@@ -163,6 +186,18 @@ class TabManager {
       if (isInternalPage) {
         this._send('tab:favicon', { id, favicon: '' })
       }
+      this._recordHistory(id, view, url)
+    })
+
+    // Single-page apps (YouTube, Gmail…) change URL without a full navigation
+    view.webContents.on('did-navigate-in-page', (_, url, isMainFrame) => {
+      if (!isMainFrame || _isInternalPage(url)) return
+      const tab = this.tabs.get(id)
+      if (tab && tab.view === view) {
+        tab.url = url
+        this._send('tab:url', { id, url })
+      }
+      this._recordHistory(id, view, url)
     })
 
     // HTML fullscreen (video players): the view normally sits below the toolbar, so
@@ -191,6 +226,13 @@ class TabManager {
     view.webContents.on('will-navigate', (event, targetUrl) => {
       const tab = this.tabs.get(id)
       if (!tab) return
+      // Internal pages are single-instance: a link to one that's already open switches to it
+      const existingId = this._findInternalTab(this._internalPageKey(targetUrl), id)
+      if (existingId !== null) {
+        event.preventDefault()
+        this._focusInternalTab(existingId, targetUrl)
+        return
+      }
       const isInternal = _isInternalPage(targetUrl)
       const wantsGhost = Boolean(tab.isGhost)
       if (!isInternal && Boolean(tab.isGhostPartition) !== wantsGhost) {
@@ -256,6 +298,12 @@ class TabManager {
     const isInternal = _isInternalPage(url)
     const wantsGhost = Boolean(tab.isGhost)
 
+    const existingId = this._findInternalTab(this._internalPageKey(url), id)
+    if (existingId !== null) {
+      this._focusInternalTab(existingId, url)
+      return
+    }
+
     // When navigating to external pages, ensure the session partition matches ghost mode
     if (!isInternal && Boolean(tab.isGhostPartition) !== wantsGhost) {
       const wasAtHome = _isInternalPage(tab.url) || tab.url.includes('HomeScreen.html')
@@ -307,14 +355,11 @@ class TabManager {
       isInternal = _isInternalPage(finalUrl)
     }
 
-    // Check if this is an internal page and already open
-    if (isInternal && !finalUrl.includes('HomeScreen.html')) {
-      for (const [existingId, { url: existingUrl }] of this.tabs) {
-        if (existingUrl.includes(targetUrl) || existingUrl === finalUrl) {
-          this.switchTab(existingId)
-          return existingId
-        }
-      }
+    // Internal pages (Controls, History…) are single-instance: switch to the open one
+    const existingId = this._findInternalTab(this._internalPageKey(finalUrl))
+    if (existingId !== null) {
+      this._focusInternalTab(existingId, finalUrl)
+      return existingId
     }
 
     const id = this.nextId++
@@ -384,6 +429,7 @@ class TabManager {
       }
     }
 
+    TabManager.history?.forgetTab(tab.view.webContents.id)
     this.win.contentView.removeChildView(tab.view)
     tab.view.webContents.destroy()
     this.tabs.delete(id)

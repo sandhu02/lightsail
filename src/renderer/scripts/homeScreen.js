@@ -324,3 +324,50 @@ if (teachBtn && window.teach) {
     teachBtn.hidden = true
     if (teachUploadLink) teachUploadLink.hidden = true
 }
+
+// ── Bookmarks rail (left) ──────────────────────────────────────────
+const railBookmarksEl = document.getElementById('rail-bookmarks')
+
+function mountBookmarkIcon(container, bookmark) {
+    const fallback = () => window.lightSailTheme?.mountSiteIcon(container, { url: bookmark.url, label: bookmark.title, size: 22 })
+    if (!bookmark.favicon) { fallback(); return }
+    const img = document.createElement('img')
+    img.className = 'site-icon'
+    img.alt = ''
+    img.width = img.height = 22
+    img.draggable = false
+    img.addEventListener('error', () => { img.remove(); fallback() }, { once: true })
+    img.src = bookmark.favicon
+    container.appendChild(img)
+}
+
+function renderRailBookmarks(items) {
+    if (!railBookmarksEl) return
+    railBookmarksEl.innerHTML = ''
+    const list = Array.isArray(items) ? items : []
+    if (!list.length) {
+        const empty = document.createElement('span')
+        empty.className = 'rail-empty'
+        empty.title = 'No bookmarks yet — click the ☆ in the address bar to save a page'
+        empty.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m8 1.8 1.85 3.86 4.15.55-3.04 2.9.77 4.14L8 11.2l-3.73 2.05.77-4.14L2 6.21l4.15-.55L8 1.8Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>'
+        railBookmarksEl.appendChild(empty)
+        return
+    }
+    for (const bookmark of list) {
+        const link = document.createElement('a')
+        link.className = 'rail-app'
+        link.href = bookmark.url
+        link.title = `${bookmark.title}\n${bookmark.url}`
+        link.setAttribute('aria-label', bookmark.title)
+        link.addEventListener('click', (e) => { e.preventDefault(); openUrl(bookmark.url) })
+        railBookmarksEl.appendChild(link)
+        mountBookmarkIcon(link, bookmark)
+    }
+}
+
+if (window.bookmarks) {
+    window.bookmarks.list().then(res => renderRailBookmarks(res?.items)).catch(() => renderRailBookmarks([]))
+    window.bookmarks.onChanged(renderRailBookmarks)
+} else {
+    renderRailBookmarks([])
+}

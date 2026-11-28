@@ -3,6 +3,8 @@ const { app, BrowserWindow, Menu, session } = require('electron')
 const path = require('path')
 const TabManager = require('./TabsManager')
 const { DownloadManager } = require('./DownloadManager')
+const { HistoryManager } = require('./HistoryManager')
+const { BookmarkManager } = require('./BookmarkManager')
 const { registerIpcHandlers } = require('./ipcHandlers')
 const { applicationMenuFunction } = require('./menus/applicationMenu')
 
@@ -68,7 +70,11 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(applicationMenuFunction())
 
   sharedDownloads = new DownloadManager(null)
-  registerIpcHandlers(null, sharedDownloads)
+  const history = new HistoryManager()
+  const bookmarks = new BookmarkManager()
+  TabManager.history = history
+  app.on('before-quit', () => history.flush())
+  registerIpcHandlers(null, sharedDownloads, { history, bookmarks })
 
   await createLightSailWindow()
 })

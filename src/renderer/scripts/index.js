@@ -1,7 +1,9 @@
 const chromeEl = document.getElementById('chrome')
 const tabsEl = document.getElementById('tabs-container')
 const toolbarEl = document.getElementById('toolbar')
-const controlsBtn = document.getElementById('controls-btn')
+const bookmarksBtn = document.getElementById('bookmarks-btn')
+const bookmarkStarBtn = document.getElementById('bookmark-star')
+const downloadBtn = document.getElementById('download')
 const profileBtn = document.getElementById('profile')
 const askAiBtn = document.getElementById('ask-ai')
 const appRoot = document.getElementById('app')
@@ -17,7 +19,8 @@ const autoNavToggleBtn = document.getElementById('auto-nav-toggle')
 const agentStopBtn = document.getElementById('agent-stop-btn')
 const askAiVoiceBtn = document.getElementById('ask-ai-voice-btn')
 const DEFAULT_FAVICON = '../../assets/icons/tab-default.svg'
-const CONTROLS_SCREEN_PATH = 'src/renderer/components/ControlsScreen.html'
+const HISTORY_SCREEN_PATH = 'src/renderer/components/HistoryScreen.html'
+const BOOKMARKS_SCREEN_PATH = 'src/renderer/components/BookmarksScreen.html'
 const PROFILE_SCREEN_PATH = 'src/renderer/components/ProfileScreen.html'
 const teachBarEl = document.getElementById('teach-bar')
 
@@ -137,7 +140,9 @@ document.getElementById('new-tab').addEventListener('click', () => window.tabs.c
 document.getElementById('back').addEventListener('click', () => activeTabId && window.tabs.back(activeTabId))
 document.getElementById('forward').addEventListener('click', () => activeTabId && window.tabs.forward(activeTabId))
 document.getElementById('reload').addEventListener('click', () => activeTabId && window.tabs.reload(activeTabId))
-controlsBtn?.addEventListener('click', () => window.tabs.create(CONTROLS_SCREEN_PATH))
+// Internal pages are single-instance — main switches to an open one instead of duplicating it
+downloadBtn?.addEventListener('click', () => window.tabs.create(`${HISTORY_SCREEN_PATH}#downloads`))
+bookmarksBtn?.addEventListener('click', () => window.tabs.create(BOOKMARKS_SCREEN_PATH))
 profileBtn?.addEventListener('click', () => window.tabs.create(PROFILE_SCREEN_PATH))
 window.addEventListener('lightsail:layout-changed', () => {
   requestAnimationFrame(sendLayoutBounds)
@@ -356,6 +361,7 @@ window.tabs.on('tab:switched', ({ id, url, isGhost }) => {
   activeTabId = id
   activeEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   document.getElementById('address-bar').value = url
+  setActiveUrl(url)
 })
 
 window.tabs.on('tab:title', ({ id, title }) => {
@@ -377,11 +383,53 @@ window.tabs.on('tab:ghost-mode', ({ id, isGhost }) => {
 window.tabs.on('tab:url', ({ id, url }) => {
   if (id === activeTabId) {
     document.getElementById('address-bar').value = url
+    setActiveUrl(url)
   }
 })
 
 // Select the whole URL on focus so typing replaces it
 document.getElementById('address-bar').addEventListener('focus', e => e.target.select())
+
+// ── Bookmark star (omnibox) ──
+let activeUrl = ''
+let bookmarkedUrls = new Set()
+const bookmarkKey = (url) => String(url || '').split('#')[0]
+
+function renderBookmarkStar() {
+  if (!bookmarkStarBtn) return
+  const canBookmark = /^https?:\/\//i.test(activeUrl)
+  const isSaved = canBookmark && bookmarkedUrls.has(bookmarkKey(activeUrl))
+  bookmarkStarBtn.disabled = !canBookmark
+  bookmarkStarBtn.classList.toggle('is-bookmarked', isSaved)
+  bookmarkStarBtn.setAttribute('aria-pressed', String(isSaved))
+  const label = isSaved ? 'Remove bookmark' : 'Bookmark this page'
+  bookmarkStarBtn.title = label
+  bookmarkStarBtn.setAttribute('aria-label', label)
+}
+
+function setActiveUrl(url) {
+  activeUrl = url || ''
+  renderBookmarkStar()
+}
+
+function setBookmarks(items) {
+  bookmarkedUrls = new Set((Array.isArray(items) ? items : []).map(b => bookmarkKey(b.url)))
+  renderBookmarkStar()
+}
+
+bookmarkStarBtn?.addEventListener('click', async () => {
+  if (!window.bookmarks) return
+  bookmarkStarBtn.disabled = true
+  try {
+    const res = await window.bookmarks.toggleActive()
+    if (res?.ok && Array.isArray(res.items)) setBookmarks(res.items)
+  } finally {
+    renderBookmarkStar()
+  }
+})
+
+window.bookmarks?.onChanged(setBookmarks)
+window.bookmarks?.list().then(res => setBookmarks(res?.items)).catch(() => {})
 
 // Download indicator
 const downloadIndicator = document.getElementById('download-indicator')

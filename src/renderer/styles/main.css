@@ -303,6 +303,10 @@ button { font-family: inherit; }
   transition: background var(--fast), color var(--fast);
 }
 .omnibox-btn:hover { background: var(--surface-2); color: var(--text-primary); }
+.omnibox-btn:disabled { opacity: 0.35; cursor: default; background: transparent; }
+.bookmark-star .star-shape { transition: fill var(--fast); }
+.bookmark-star.is-bookmarked { color: var(--warning); }
+.bookmark-star.is-bookmarked .star-shape { fill: currentColor; }
 
 .toolbar-pill {
   display: flex;

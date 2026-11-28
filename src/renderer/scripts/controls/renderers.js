@@ -6,7 +6,6 @@ import {
   getVoiceProviderOptions,
   hasSavedVoiceKey
 } from './aiConfig.js'
-import { formatTimestamp } from '../../../utils/formatTimestamp.js'
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -61,14 +60,6 @@ function wallpaperCards(current) {
         isSelected: custom
       })}
     </div>`
-}
-
-function formatBytes(bytes) {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
 }
 
 function rowTemplate(label, hint, right) {
@@ -158,93 +149,6 @@ export function renderVoiceCard(state) {
 }
 
 export const sectionRenderers = {
-  history: state => {
-    const items = state.history
-      .map(item => `
-        <div class="list-item">
-          <div class="meta">
-            <span class="label">${escapeHtml(item.title || item.url)}</span>
-            <span class="hint">${escapeHtml(item.url)}</span>
-          </div>
-          <span class="hint">${escapeHtml(formatTimestamp(item.timestamp))}</span>
-        </div>
-      `)
-      .join('')
-
-    return cardTemplate(
-      'History',
-      'Review recently visited pages and clear history.',
-      `
-        ${items ? `<div class="stack">${items}</div>` : '<div class="empty-note">No browsing history yet.</div>'}
-        <div class="row">
-          <div class="meta">
-            <span class="label">Want to clear history?</span>
-            <span class="hint">Clear History will delete all browsing history.</span>
-          </div>
-          <button id="clear-history-button" class="btn subtle" type="button">Clear History</button>
-        </div>
-      `
-    )
-  },
-
-  downloads: state => {
-    const activeItems = state.activeDownloads
-      .map(item => {
-        const progress = item.totalBytes > 0 ? (item.receivedBytes / item.totalBytes) * 100 : 0
-        const progressText = item.totalBytes > 0 ? `${Math.round(progress)}%` : 'Downloading...'
-        const sizeText = item.totalBytes > 0 ? `${formatBytes(item.receivedBytes)} / ${formatBytes(item.totalBytes)}` : formatBytes(item.receivedBytes)
-
-        let actionButton = ''
-        if (item.state === 'downloading') {
-          actionButton = `<button class="btn subtle download-pause-button" data-download-id="${item.id}" type="button">Pause</button>`
-        } else if (item.state === 'paused') {
-          actionButton = `<button class="btn subtle download-resume-button" data-download-id="${item.id}" type="button">Resume</button>`
-        }
-
-        return `
-          <div class="list-item">
-            <div class="meta">
-              <span class="label">${escapeHtml(item.fileName)}</span>
-              <span class="hint">${sizeText} • ${escapeHtml(item.state)}</span>
-            </div>
-            <div class="download-progress">
-              <div class="progress-bar">
-                <div class="progress-fill" style="width: ${progress}%;"></div>
-              </div>
-              <span class="hint progress-text">${progressText}</span>
-              ${actionButton}
-              <button class="btn subtle download-cancel-button" data-download-id="${item.id}" type="button">Cancel</button>
-            </div>
-          </div>
-        `
-      })
-      .join('')
-
-    const completedItems = state.downloads
-      .map(item => `
-        <div class="list-item">
-          <div class="meta">
-            <span class="label">${escapeHtml(item.file)}</span>
-            <span class="hint">${escapeHtml(item.size)} • ${escapeHtml(item.status)}</span>
-          </div>
-          <button class="btn subtle download-show-button" data-save-path="${escapeHtml(item.savePath)}" type="button">Show</button>
-        </div>
-      `)
-      .join('')
-
-    return cardTemplate(
-      'Downloads',
-      'Manage recent files and default download behavior.',
-      `
-        ${activeItems ? `<div class="stack">${activeItems}</div>` : ''}
-        ${completedItems ? `<div class="stack">${completedItems}</div>` : ''}
-        ${!activeItems && !completedItems ? '<div class="empty-note">No downloads yet.</div>' : ''}
-        ${rowTemplate('Default download location', 'Choose where files are stored.', '<button class="btn subtle" type="button">Change Folder</button>')}
-        ${rowTemplate('Delete download history', 'Deleting download history will remove all records of downloaded files.', '<button id="clear-downloads-button" class="btn subtle" type="button">Delete</button>')}
-      `
-    )
-  },
-
   help: () => cardTemplate(
     'Help',
     'Get support resources and browser information.',
@@ -316,29 +220,6 @@ export const sectionRenderers = {
       )}
     `
   ),
-
-  bookmarks: state => {
-    const items = state.bookmarks
-      .map(item => `
-        <div class="list-item">
-          <div class="meta">
-            <span class="label">${escapeHtml(item.title)}</span>
-            <span class="hint">${escapeHtml(item.url)}</span>
-          </div>
-          <button class="btn subtle" type="button">Open</button>
-        </div>
-      `)
-      .join('')
-
-    return cardTemplate(
-      'Bookmarks',
-      'Access and organize your saved sites.',
-      `
-        <div class="stack">${items}</div>
-        ${rowTemplate('Add bookmark', 'Save a new page manually.', '<button class="btn primary" type="button">Add Bookmark</button>')}
-      `
-    )
-  },
 
   ai: state => {
     const providerOptions = getProviderOptions(state.ai)

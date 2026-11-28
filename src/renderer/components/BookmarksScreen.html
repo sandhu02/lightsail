@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bookmarks</title>
+  <script src="../scripts/theme.js"></script>
+  <link rel="stylesheet" href="../styles/theme.css">
+  <link rel="stylesheet" href="../styles/library.css">
+</head>
+<body>
+  <main class="library-page">
+    <header class="library-header">
+      <div>
+        <span class="eyebrow">Library</span>
+        <h1>Bookmarks</h1>
+        <p>Saved pages. Click the ☆ in the address bar to add the page you're on.</p>
+      </div>
+      <button type="button" class="btn primary" id="add-btn">Add bookmark</button>
+    </header>
+
+    <div class="library-toolbar">
+      <input type="search" id="bookmark-filter" class="search-input" placeholder="Filter bookmarks" autocomplete="off" aria-label="Filter bookmarks" />
+      <span class="count-note" id="bookmark-count"></span>
+    </div>
+
+    <section id="bookmark-list" class="bookmark-list" role="list" aria-label="Bookmarks"></section>
+  </main>
+
+  <dialog id="bookmark-dialog" class="sheet">
+    <form id="bookmark-form" method="dialog">
+      <h2 class="sheet-title" id="bookmark-dialog-title">Add bookmark</h2>
+      <label class="field">
+        <span>Name</span>
+        <input id="bookmark-name" type="text" maxlength="300" placeholder="e.g. Project docs" />
+      </label>
+      <label class="field">
+        <span>URL</span>
+        <input id="bookmark-url" type="text" placeholder="example.com" required />
+      </label>
+      <p class="field-error" id="bookmark-error" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn" id="bookmark-cancel">Cancel</button>
+        <button type="submit" class="btn primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="../scripts/bookmarksScreen.js"></script>
+</body>
+</html>

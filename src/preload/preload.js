@@ -68,6 +68,13 @@ contextBridge.exposeInMainWorld('workflowEvents', {
   onRunFinished: (cb) => ipcRenderer.on('workflow:run-finished', (_, data) => cb(data))
 })
 
+// Toolbar star (bookmark the active tab) — the list itself lives on the Bookmarks / Home pages
+contextBridge.exposeInMainWorld('bookmarks', {
+  list: () => ipcRenderer.invoke('bookmarks:list'),
+  toggleActive: () => ipcRenderer.invoke('bookmarks:toggle-active'),
+  onChanged: (cb) => ipcRenderer.on('bookmarks:changed', (_, items) => cb(items))
+})
+
 contextBridge.exposeInMainWorld('electronAPI', {
   transcribeAudio: (payload) => ipcRenderer.invoke('voice:transcribe', payload),
   on: (channel, cb) => ipcRenderer.on(channel, (_, data) => cb(data))

@@ -5,6 +5,7 @@ const { AutoNavService } = require('./ai/features/auto_nav/autoNavService')
 const { TeachModeService } = require('./ai/features/teach_mode/teachModeService')
 const { WorkflowStore } = require('./ai/features/teach_mode/workflowStore')
 const { resolveParamValues } = require('./ai/features/teach_mode/workflowRunner')
+const { HistorySearchService } = require('./ai/features/history_search/historySearchService')
 const { AUTH_URL } = require('../config/url')
 
 // Helper to extract text from Gemini Interactions API or generateContent response
@@ -127,7 +128,7 @@ function getTabs(event, fallbackTabs) {
   return fallbackTabs || TabManager.instances.values().next().value || null
 }
 
-function registerIpcHandlers(defaultTabs, downloads) {
+function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks } = {}) {
   const aiSettingsService = new AISettingsService()
 
   // Agent / Teach Mode shared state
@@ -486,7 +487,7 @@ function registerIpcHandlers(defaultTabs, downloads) {
   })
 
 
-  ipcMain.handle('main:browsingHistory', (event) => getTabs(event, defaultTabs)?.getBrowsingHistory() || [])
+  registerHistoryAndBookmarkHandlers({ defaultTabs, downloads, history, bookmarks, aiSettingsService })
 
   // Download handlers
   ipcMain.handle('downloads:getHistory', () => downloads.getHistory())
@@ -562,6 +563,34 @@ function internalHandler(fn) {
       return { ok: false, error: err?.message || String(err), code: err?.code }
     }
   }
+}
+
+// ── History + bookmarks (internal pages and the shell only) ──────────────────
+
+function registerHistoryAndBookmarkHandlers({ defaultTabs, downloads, history, bookmarks, aiSettingsService }) {
+  const historySearch = new HistorySearchService(aiSettingsService)
+
+  ipcMain.handle('history:list', internalHandler((_, opts = {}) => ({
+    ok: true,
+    items: history.list({ type: opts.type, limit: Number(opts.limit) || 500, before: Number(opts.before) || null })
+  })))
+  ipcMain.handle('history:delete', internalHandler((_, id) => history.remove(String(id))))
+  ipcMain.handle('history:clear', internalHandler(() => history.clear()))
+  ipcMain.handle('history:smart-search', internalHandler((_, query) =>
+    historySearch.search(query, { history: history.all(), downloads: downloads.getHistory() })))
+  // Kept for older callers: the Controls page used to read this
+  ipcMain.handle('main:browsingHistory', internalHandler(() => history.list({ type: 'all', limit: 500 })))
+
+  ipcMain.handle('bookmarks:list', internalHandler(() => ({ ok: true, items: bookmarks.list() })))
+  ipcMain.handle('bookmarks:add', internalHandler((_, data = {}) => bookmarks.add(data)))
+  ipcMain.handle('bookmarks:remove', internalHandler((_, id) => bookmarks.remove(String(id))))
+  ipcMain.handle('bookmarks:update', internalHandler((_, { id, ...changes } = {}) => bookmarks.update(String(id), changes)))
+  // Shell star button: bookmark / un-bookmark the active tab of the sender's window
+  ipcMain.handle('bookmarks:toggle-active', internalHandler((event) => {
+    const info = getTabs(event, defaultTabs)?.getActiveTabInfo()
+    if (!info || !/^https?:\/\//i.test(info.url)) return { ok: false, error: 'This page can’t be bookmarked.' }
+    return bookmarks.toggle(info)
+  }))
 }
 
 function mapRunStatus(result) {
