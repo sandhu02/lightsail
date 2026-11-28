@@ -156,9 +156,17 @@
     })
   }
 
+  /** Prepares the panel for a run started elsewhere (e.g. a saved Teach Mode task). */
+  function beginExternalRun() {
+    runId += 1
+    clearStepLog()
+    updateStatus('running')
+  }
+
   window.autoNavClient = {
     start,
     stop,
+    beginExternalRun,
     updateStatus,
     clearStepLog,
     isRunning: () => isAgentRunning

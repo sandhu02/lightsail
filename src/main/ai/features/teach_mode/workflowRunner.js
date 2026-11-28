@@ -1,0 +1,107 @@
+/**
+ * Builds everything the auto-nav orchestrator needs to replay a saved workflow:
+ * parameter substitution, the plan goal prompt, and per-step target hints.
+ */
+
+const { substituteParams } = require('./workflowSchema')
+const { resolveTargetIndex } = require('./targetResolver')
+
+// Tools that move the plan forward (scroll / wait / read are "helper" moves)
+const PROGRESS_TOOLS = new Set(['click', 'type_text', 'navigate', 'select_option', 'copy_to_clipboard', 'paste_text', 'go_back'])
+const HINT_ACTIONS = new Set(['click', 'type', 'select', 'paste', 'copy'])
+
+/**
+ * Resolves run-time parameter values. Sensitive values must be supplied by the caller.
+ * @returns {Record<string,string>}
+ */
+function resolveParamValues(workflow, provided = {}) {
+  const values = {}
+  for (const p of workflow.parameters || []) {
+    const given = provided && Object.prototype.hasOwnProperty.call(provided, p.key) ? String(provided[p.key] ?? '') : ''
+    if (p.sensitive) {
+      if (!given) throw new Error(`"${p.label}" is required to run this task.`)
+      values[p.key] = given
+    } else {
+      values[p.key] = given || p.defaultValue || ''
+    }
+  }
+  return values
+}
+
+function substituteSteps(workflow, values) {
+  return workflow.steps.map(step => ({
+    ...step,
+    url: step.url ? substituteParams(step.url, values) : step.url,
+    value: step.value !== undefined ? substituteParams(step.value, values) : step.value,
+    description: substituteParams(step.description, values)
+  }))
+}
+
+function describeStep(step, i) {
+  let line = `${i + 1}. ${step.description}`
+  const extras = []
+  if (step.action === 'navigate' && step.url && !step.description.includes(step.url)) extras.push(`URL: ${step.url}`)
+  if ((step.action === 'type' || step.action === 'select') && step.value !== undefined && !step.description.includes(step.value)) {
+    extras.push(`value: "${step.value}"`)
+  }
+  if (step.pressEnter && !/enter/i.test(step.description)) extras.push('then press Enter')
+  if (step.target?.text && !step.description.includes(step.target.text)) extras.push(`element text: "${step.target.text}"`)
+  if (extras.length) line += ` (${extras.join('; ')})`
+  return line
+}
+
+function buildWorkflowGoalPrompt(workflow, steps) {
+  return `Perform this saved task that the user taught the browser. Follow the plan in order.
+Adapt only when the page differs from what the plan expects (e.g. a popup, cookie banner, or moved button).
+Do not perform actions that are not part of the plan. If a step would submit a payment, send a message, or delete data, do it only because it is an explicit plan step.
+If the task cannot be completed (login required, CAPTCHA, missing element), call done with success=false and explain briefly.
+
+Task: ${workflow.name}
+${workflow.description ? `About: ${workflow.description}\n` : ''}The browser tab has already been opened at ${workflow.startUrl} (if step 1 only opens that page, it is already done).
+
+Plan:
+${steps.map(describeStep).join('\n')}
+
+Call done when the final step is complete, with a one-line summary.`
+}
+
+/**
+ * Returns a beforeStep hook for AgentOrchestrator that hints which element matches
+ * the next plan step's recorded target.
+ */
+function sameUrl(a, b) {
+  const clean = u => String(u || '').replace(/[#?].*$/, '').replace(/\/+$/, '').toLowerCase()
+  return clean(a) === clean(b)
+}
+
+function createHintProvider(steps, startUrl) {
+  const skipFirst = steps[0]?.action === 'navigate' && sameUrl(steps[0].url, startUrl) ? 1 : 0
+  return async ({ webContents, executedActions }) => {
+    const done = executedActions.filter(a => a.success && PROGRESS_TOOLS.has(a.tool)).length
+    const progress = Math.min(steps.length, skipFirst + done)
+    const hints = []
+    for (let i = progress; i < Math.min(steps.length, progress + 2); i++) {
+      const step = steps[i]
+      if (!HINT_ACTIONS.has(step.action) || !step.target) continue
+      const index = await resolveTargetIndex(webContents, step.target)
+      if (index !== null) {
+        const label = step.target.text || step.target.ariaLabel || step.target.placeholder || step.description
+        hints.push(`plan step ${i + 1}'s recorded target ("${String(label).slice(0, 60)}") is likely element [${index}]`)
+      }
+    }
+    return hints.length ? `Hint: ${hints.join('; ')}. Verify before acting.` : null
+  }
+}
+
+function prepareRun(workflow, providedParams) {
+  const values = resolveParamValues(workflow, providedParams)
+  const steps = substituteSteps(workflow, values)
+  return {
+    steps,
+    goalPrompt: buildWorkflowGoalPrompt(workflow, steps),
+    maxSteps: Math.min(60, steps.length * 2 + 5),
+    beforeStep: createHintProvider(steps, workflow.startUrl)
+  }
+}
+
+module.exports = { prepareRun, resolveParamValues, buildWorkflowGoalPrompt }

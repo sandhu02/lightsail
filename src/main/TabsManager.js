@@ -72,6 +72,7 @@ class TabManager {
   _getInternalTabTitle(url) {
     if (url.includes('ControlsScreen.html')) return 'Controls'
     if (url.includes('ProfileScreen.html')) return 'Profile'
+    if (url.includes('TasksScreen.html')) return 'Tasks'
     return 'New Tab'
   }
 

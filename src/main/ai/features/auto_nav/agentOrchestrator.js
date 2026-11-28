@@ -39,10 +39,19 @@ class AgentOrchestrator {
    * Starts the autonomous navigation agent loop.
    *
    * @param {string} prompt - User's natural-language goal
+   * @param {Object} [opts]
+   * @param {Electron.WebContents} [opts.webContents] - Tab to drive (defaults to the active tab)
+   * @param {string} [opts.goalPrompt]   - Overrides the default goal message (used by Teach Mode tasks)
+   * @param {number} [opts.maxSteps]     - Overrides MAX_STEPS
+   * @param {(ctx: {webContents: Electron.WebContents, step: number, executedActions: {tool: string, success: boolean}[]}) => Promise<string|null>} [opts.beforeStep]
+   *        Optional hook whose returned text is appended to each step prompt
    * @returns {Promise<import('./autoNavTypes').AgentResult>}
    */
-  async run(prompt) {
-    const webContents = this.tabs.getActiveWebContents()
+  async run(prompt, opts = {}) {
+    const webContents = opts.webContents || this.tabs.getActiveWebContents()
+    const maxSteps = Number.isFinite(opts.maxSteps) && opts.maxSteps > 0 ? opts.maxSteps : MAX_STEPS
+    const beforeStep = typeof opts.beforeStep === 'function' ? opts.beforeStep : null
+    const executedActions = []
     if (!webContents || webContents.isDestroyed()) {
       throw new Error('No active browser tab found to navigate')
     }
@@ -74,17 +83,18 @@ class AgentOrchestrator {
     const executor = new ActionExecutor(webContents)
     let stepCount = 0
     let finalSummary = ''
+    let goalReached = false
     let runError = null
 
     const conversationHistory = [
       { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: buildGoalPrompt(prompt) }
+      { role: 'user', content: opts.goalPrompt || buildGoalPrompt(prompt) }
     ]
 
     try {
       await cleanupMarkers(webContents)
 
-      while (!this.aborted && stepCount < MAX_STEPS) {
+      while (!this.aborted && stepCount < maxSteps) {
         const currentStep = stepCount + 1
 
         // 1. Observe: Capture DOM snapshot
@@ -107,9 +117,16 @@ class AgentOrchestrator {
         if (this.aborted) break
 
         const snapshotText = snapshotToText(snapshot)
+        let stepContent = buildStepPrompt(currentStep, snapshotText)
+        if (beforeStep) {
+          try {
+            const hint = await beforeStep({ webContents, step: currentStep, executedActions })
+            if (hint) stepContent += `\n\n${hint}`
+          } catch (_) {}
+        }
         conversationHistory.push({
           role: 'user',
-          content: buildStepPrompt(currentStep, snapshotText)
+          content: stepContent
         })
 
         // 2. Think: Call LLM with tool definitions
@@ -203,6 +220,7 @@ class AgentOrchestrator {
           })
 
           const isSuccess = Boolean(actionResult.success)
+          executedActions.push({ tool: toolName, success: isSuccess })
           const resultText = actionResult.message || (actionResult.error ? `Error: ${actionResult.error}` : 'Success')
 
           this.onStepUpdate({
@@ -216,6 +234,7 @@ class AgentOrchestrator {
 
           if (toolName === 'done') {
             this.status = AGENT_STATUS.COMPLETED
+            goalReached = toolArgs.success !== false
             finalSummary = toolArgs.summary || resultText
             stepCount++
             break
@@ -245,9 +264,9 @@ class AgentOrchestrator {
         this.status = AGENT_STATUS.STOPPED
       } else if (runError) {
         this.status = AGENT_STATUS.ERROR
-      } else if (this.status !== AGENT_STATUS.COMPLETED && stepCount >= MAX_STEPS) {
+      } else if (this.status !== AGENT_STATUS.COMPLETED && stepCount >= maxSteps) {
         this.status = AGENT_STATUS.MAX_STEPS_REACHED
-        finalSummary = `Reached maximum limit of ${MAX_STEPS} steps.`
+        finalSummary = `Reached maximum limit of ${maxSteps} steps.`
       }
     } finally {
       // Clean up event listeners and markers
@@ -280,6 +299,7 @@ class AgentOrchestrator {
       totalSteps: stepCount,
       finalUrl,
       finalTitle,
+      goalReached,
       summary: finalSummary || undefined,
       error: runError || undefined
     }

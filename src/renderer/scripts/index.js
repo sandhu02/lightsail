@@ -20,6 +20,8 @@ const askAiVoiceBtn = document.getElementById('ask-ai-voice-btn')
 const DEFAULT_FAVICON = '../../assets/icons/web-icon.svg'
 const CONTROLS_SCREEN_PATH = 'src/renderer/components/ControlsScreen.html'
 const PROFILE_SCREEN_PATH = 'src/renderer/components/ProfileScreen.html'
+const TASKS_SCREEN_PATH = 'src/renderer/components/TasksScreen.html'
+const teachBarEl = document.getElementById('teach-bar')
 
 let activeTabId = null
 let askAiLoading = false
@@ -32,7 +34,8 @@ function sendLayoutBounds() {
   if (!window.tabs?.updateLayout || !sidebar || !toolbarEl) return
   window.tabs.updateLayout({
     sidebarWidth: Math.round(sidebar.getBoundingClientRect().width),
-    toolbarHeight: Math.round(toolbarEl.getBoundingClientRect().height),
+    // The Teach Mode recording bar sits under the toolbar, so the tab view starts below it
+    toolbarHeight: Math.round(toolbarEl.getBoundingClientRect().height + (teachBarEl && !teachBarEl.hidden ? teachBarEl.getBoundingClientRect().height : 0)),
     rightInset: appRoot.classList.contains('ask-ai-open') ? Math.round(askAiPanel.getBoundingClientRect().width) : 0
   })
 }
@@ -96,6 +99,10 @@ document.getElementById('forward').addEventListener('click', () => activeTabId &
 document.getElementById('reload').addEventListener('click', () => activeTabId && window.tabs.reload(activeTabId))
 controlsBtn?.addEventListener('click', () => window.tabs.create(CONTROLS_SCREEN_PATH))
 profileBtn?.addEventListener('click', () => window.tabs.create(PROFILE_SCREEN_PATH))
+document.getElementById('tasks')?.addEventListener('click', () => window.tabs.create(TASKS_SCREEN_PATH))
+window.addEventListener('lightsail:layout-changed', () => {
+  requestAnimationFrame(sendLayoutBounds)
+})
 
 document.getElementById('address-bar').addEventListener('keydown', e => {
   if (e.key === 'Enter') {
@@ -348,6 +355,15 @@ if (window.electronAPI?.on) {
     }
   })
 }
+
+// A saved Teach Mode task started: show its live steps in the Auto Navigate panel
+window.workflowEvents?.onRunStarted((data) => {
+  if (!data?.inThisWindow) return
+  setAskAiOpen(true)
+  setAutoNavMode(true)
+  window.autoNavClient?.beginExternalRun()
+  appendAskAiMessage('user', `▶ Running task: ${data.name}`)
+})
 
 window.addEventListener('load', () => {
   sendLayoutBounds()

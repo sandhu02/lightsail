@@ -113,3 +113,79 @@ if (voiceBtn && googleSearchEl) {
         }
     })
 }
+// ── Teach Mode toggle ──────────────────────────────────────────────
+const teachBtn = document.getElementById('teach-mode-btn')
+const teachHint = document.getElementById('teach-status-hint')
+const teachUploadLink = document.getElementById('teach-upload-link')
+let teachState = { state: 'idle' }
+
+function renderTeachUI() {
+    if (!teachBtn) return
+    const isGhost = document.body.classList.contains('ghost-mode-active')
+    const recordingHere = teachState.state === 'recording' && teachState.isThisTab
+    const busyElsewhere = (teachState.state === 'recording' && !teachState.isThisTab) || teachState.state === 'analyzing'
+
+    document.body.classList.toggle('teach-mode-active', recordingHere)
+    teachBtn.setAttribute('aria-pressed', String(recordingHere))
+    teachBtn.disabled = isGhost || busyElsewhere
+    if (ghostBtn) ghostBtn.disabled = recordingHere
+
+    if (isGhost) {
+        teachBtn.title = 'Teach Mode is not available in Ghost Mode'
+    } else if (recordingHere) {
+        teachBtn.title = 'Click to finish recording'
+    } else {
+        teachBtn.title = 'Teach LightSail a task by doing it once'
+    }
+
+    if (!teachHint) return
+    if (recordingHere) {
+        teachHint.textContent = 'Recording — search or open a site and do your task, then press Done in the bar above. Screenshots of this tab are sent to Gemini for analysis.'
+    } else if (teachState.state === 'recording') {
+        teachHint.textContent = 'Teach Mode is recording in another tab.'
+    } else if (teachState.state === 'analyzing') {
+        teachHint.textContent = 'Analyzing your last recording — see the Tasks screen.'
+    } else if (!isGhost) {
+        teachHint.textContent = ''
+    } else {
+        teachHint.textContent = ''
+    }
+}
+
+function setTeachState(state) {
+    if (state && state.ok === false) return
+    teachState = state || { state: 'idle' }
+    renderTeachUI()
+}
+
+if (teachBtn && window.teach) {
+    teachBtn.addEventListener('click', async () => {
+        teachBtn.disabled = true
+        try {
+            const recordingHere = teachState.state === 'recording' && teachState.isThisTab
+            const res = recordingHere ? await window.teach.finish() : await window.teach.start()
+            if (res && res.ok === false && teachHint) {
+                teachHint.textContent = res.error || 'Could not start Teach Mode.'
+            }
+        } finally {
+            const fresh = await window.teach.getState().catch(() => null)
+            setTeachState(fresh)
+        }
+    })
+
+    teachUploadLink?.addEventListener('click', async () => {
+        const res = await window.teach.upload()
+        if (res && res.ok === false && !res.canceled && teachHint) {
+            teachHint.textContent = res.error || 'Could not upload the recording.'
+        }
+    })
+
+    window.teach.onState(setTeachState)
+    window.teach.getState().then(setTeachState).catch(() => {})
+
+    // Re-evaluate when Ghost Mode toggles (body class changes)
+    new MutationObserver(renderTeachUI).observe(document.body, { attributes: true, attributeFilter: ['class'] })
+} else if (teachBtn) {
+    teachBtn.hidden = true
+    if (teachUploadLink) teachUploadLink.hidden = true
+}

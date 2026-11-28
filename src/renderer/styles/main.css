@@ -13,6 +13,9 @@
   --text-secondary: rgba(255, 255, 255, 0.50);
   --text-muted: rgba(255, 255, 255, 0.30);
   --transition: 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+  --rec: #ff5c5c;
+  --rec-glow: rgba(255, 92, 92, 0.35);
+  --rec-bg: rgba(255, 92, 92, 0.10);
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }

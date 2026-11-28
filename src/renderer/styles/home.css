@@ -250,3 +250,95 @@ body.ghost-mode-active .voice-btn svg path {
 body.ghost-mode-active .voice-btn:hover {
     background: rgba(168, 85, 247, 0.15);
 }
+
+/* ── Teach Mode toggle (shares the Ghost Mode pill component) ── */
+:root {
+    --rec: #ff5c5c;
+    --rec-soft: rgba(255, 92, 92, 0.22);
+    --rec-border: rgba(255, 120, 120, 0.7);
+    --rec-glow: rgba(255, 92, 92, 0.38);
+    --rec-text: #ffe4e4;
+}
+
+.ghost-mode-container {
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.ghost-mode-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+body.teach-mode-active .teach-mode-btn {
+    background: var(--rec-soft);
+    border-color: var(--rec-border);
+    color: var(--rec-text);
+    box-shadow: 0 0 24px var(--rec-glow), inset 0 0 12px var(--rec-soft);
+}
+
+body.teach-mode-active .teach-mode-btn .ghost-mode-icon-box {
+    color: var(--rec);
+    animation: teach-icon-pulse 1.4s ease-in-out infinite;
+}
+
+body.teach-mode-active .teach-mode-btn .ghost-toggle-track {
+    background: var(--rec);
+    border-color: var(--rec-border);
+}
+
+body.teach-mode-active .teach-mode-btn .ghost-toggle-thumb {
+    transform: translateX(14px);
+    box-shadow: 0 0 6px var(--rec);
+}
+
+/* Ghost styling must not leak onto the Teach button */
+body.ghost-mode-active .teach-mode-btn {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.3);
+    color: #ffffff;
+    box-shadow: none;
+}
+
+body.ghost-mode-active .teach-mode-btn .ghost-mode-icon-box { color: #ffffff; transform: none; }
+body.ghost-mode-active .teach-mode-btn .ghost-toggle-track { background: rgba(0, 0, 0, 0.28); border-color: rgba(255, 255, 255, 0.25); }
+body.ghost-mode-active .teach-mode-btn .ghost-toggle-thumb { transform: none; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); }
+
+@keyframes teach-icon-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
+
+.teach-status-hint {
+    min-height: 16px;
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--rec-text);
+    letter-spacing: 0.3px;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
+.teach-upload-link {
+    margin-top: 8px;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 12.5px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+    text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
+.teach-upload-link:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+body.ghost-mode-active .teach-upload-link,
+body.teach-mode-active .teach-upload-link {
+    display: none;
+}

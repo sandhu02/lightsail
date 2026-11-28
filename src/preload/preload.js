@@ -50,6 +50,19 @@ contextBridge.exposeInMainWorld('agent', {
   onStatus: (cb) => ipcRenderer.on('agent:status', (_, data) => cb(data))
 })
 
+// Teach Mode controls for the shell recording bar + task run notifications
+contextBridge.exposeInMainWorld('teach', {
+  getState: () => ipcRenderer.invoke('teach:get-state'),
+  finish: () => ipcRenderer.invoke('teach:finish'),
+  cancel: () => ipcRenderer.invoke('teach:cancel'),
+  onState: (cb) => ipcRenderer.on('teach:state', (_, data) => cb(data))
+})
+
+contextBridge.exposeInMainWorld('workflowEvents', {
+  onRunStarted: (cb) => ipcRenderer.on('workflow:run-started', (_, data) => cb(data)),
+  onRunFinished: (cb) => ipcRenderer.on('workflow:run-finished', (_, data) => cb(data))
+})
+
 contextBridge.exposeInMainWorld('electronAPI', {
   transcribeAudio: (payload) => ipcRenderer.invoke('voice:transcribe', payload),
   on: (channel, cb) => ipcRenderer.on(channel, (_, data) => cb(data))

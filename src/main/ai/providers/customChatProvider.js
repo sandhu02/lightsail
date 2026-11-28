@@ -2,7 +2,7 @@ const { QUERY_URL } = require('../../../config/url')
 
 async function customChatProvider(userPrompt, uid, session_id, pageContent) {
     if (!uid || uid === 'null' || uid === 'undefined' || String(uid).trim() === '') {
-        uid = '101342610872240630560'
+        uid = ''
     }
 
     let response

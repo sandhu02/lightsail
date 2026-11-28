@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tasks</title>
+  <link rel="stylesheet" href="../styles/tasks.css">
+</head>
+<body>
+  <main class="tasks-page">
+    <header class="tasks-header">
+      <div>
+        <h1>Tasks</h1>
+        <p>Repeat anything you've taught LightSail with one click.</p>
+      </div>
+      <button type="button" class="btn" id="upload-btn">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M8 11V2.5M4.5 6 8 2.5 11.5 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M2.5 11v2.5h11V11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        Upload recording
+      </button>
+    </header>
+
+    <div class="tasks-toolbar">
+      <input type="search" id="task-search" class="search-input" placeholder="Search tasks" autocomplete="off" />
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <section id="task-grid" class="task-grid" aria-label="Saved tasks"></section>
+
+    <section id="empty-state" class="empty-state" hidden>
+      <div class="empty-icon" aria-hidden="true">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+          <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="12" cy="12" r="3.5" fill="currentColor"/>
+        </svg>
+      </div>
+      <h2>No tasks yet</h2>
+      <p>Turn on <strong>Teach Mode</strong> on the home page and do a task once. LightSail will learn it, and you can repeat it from here.</p>
+      <button type="button" class="btn" id="empty-upload-btn">Upload a recording instead</button>
+    </section>
+  </main>
+
+  <!-- Review / save dialog for a freshly analyzed recording -->
+  <div id="draft-overlay" class="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="draft-title">
+      <div class="dialog-header">
+        <h2 id="draft-title">New task</h2>
+      </div>
+      <div id="draft-body" class="dialog-body"></div>
+      <div id="draft-actions" class="dialog-actions"></div>
+    </div>
+  </div>
+
+  <!-- Read-only step list -->
+  <div id="steps-overlay" class="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="steps-title">
+      <div class="dialog-header">
+        <h2 id="steps-title">Steps</h2>
+      </div>
+      <div id="steps-body" class="dialog-body"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="steps-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="../scripts/tasksScreen.js"></script>
+</body>
+</html>

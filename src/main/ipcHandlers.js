@@ -2,6 +2,9 @@ const { ipcMain, BrowserWindow } = require('electron')
 const { AISettingsService } = require('./ai/settings/aiSettingsService')
 const { AskAiService } = require('./ai/features/ask_ai/askAiService')
 const { AutoNavService } = require('./ai/features/auto_nav/autoNavService')
+const { TeachModeService } = require('./ai/features/teach_mode/teachModeService')
+const { WorkflowStore } = require('./ai/features/teach_mode/workflowStore')
+const { resolveParamValues } = require('./ai/features/teach_mode/workflowRunner')
 const { AUTH_URL } = require('../config/url')
 
 // Helper to extract text from Gemini Interactions API or generateContent response
@@ -127,6 +130,12 @@ function getTabs(event, fallbackTabs) {
 function registerIpcHandlers(defaultTabs, downloads) {
   const aiSettingsService = new AISettingsService()
 
+  // Agent / Teach Mode shared state
+  let activeAutoNavService = null
+  const isAgentBusy = () => Boolean(activeAutoNavService?.isRunning)
+  const workflowStore = new WorkflowStore()
+  const teachModeService = new TeachModeService({ aiSettingsService, workflowStore, isAgentBusy })
+
   ipcMain.on('tab:create', (event, url) => getTabs(event, defaultTabs)?.createTab(url))
   ipcMain.on('tab:switch', (event, id) => getTabs(event, defaultTabs)?.switchTab(id))
   ipcMain.on('tab:close', (event, id) => getTabs(event, defaultTabs)?.closeTab(id))
@@ -148,6 +157,10 @@ function registerIpcHandlers(defaultTabs, downloads) {
     const tabs = getTabs(event, defaultTabs)
     const tab = tabs?.getTabByWebContentsId(event.sender.id)
     if (!tab) return { isGhost: false }
+    // Ghost Mode can't be switched while this tab is being recorded by Teach Mode
+    if (teachModeService.isRecordingWebContents(event.sender.id)) {
+      return { isGhost: Boolean(tab.isGhost), tabId: tab.id, error: 'Stop Teach Mode recording first.' }
+    }
     const newGhost = !tab.isGhost
     tabs.setTabGhostMode(tab.id, newGhost)
     return { isGhost: newGhost, tabId: tab.id }
@@ -218,14 +231,25 @@ function registerIpcHandlers(defaultTabs, downloads) {
   ipcMain.handle('ai:voice-key:clear', (_, provider) => aiSettingsService.clearVoiceApiKey(provider))
 
   // Agent handlers
-  let activeAutoNavService = null
   ipcMain.handle('agent:start', async (event, { prompt }) => {
+    if (isAgentBusy()) throw new Error('An agent or task is already running. Stop it first.')
+    if (teachModeService.session) throw new Error('Finish or cancel the Teach Mode recording first.')
     const tabs = getTabs(event, defaultTabs)
     const win = tabs?.win || BrowserWindow.fromWebContents(event.sender)
     activeAutoNavService = new AutoNavService(tabs, aiSettingsService, win)
     return activeAutoNavService.start(prompt)
   })
   ipcMain.on('agent:stop', () => activeAutoNavService?.stop())
+
+  registerTeachModeHandlers({
+    defaultTabs,
+    aiSettingsService,
+    teachModeService,
+    workflowStore,
+    isAgentBusy,
+    getActiveAutoNav: () => activeAutoNavService,
+    setActiveAutoNav: (svc) => { activeAutoNavService = svc }
+  })
 
   // Voice transcription (independent of Auto-Navigation and Ask AI)
   // Supports:
@@ -499,6 +523,126 @@ function registerIpcHandlers(defaultTabs, downloads) {
       // If not handled, perhaps send error
     })
   })
+}
+
+// ── Teach Mode + saved tasks (workflows) ─────────────────────────────────────
+// Analysis uses the Gemini key (TeachModeService); running a task uses the
+// OpenAI key (AutoNavService.startWorkflow).
+
+function isInternalSender(event) {
+  try {
+    return String(event.sender.getURL() || '').startsWith('file://')
+  } catch (_) {
+    return false
+  }
+}
+
+/** Wraps an invoke handler: internal pages only, errors returned as { ok:false, error }. */
+function internalHandler(fn) {
+  return async (event, ...args) => {
+    if (!isInternalSender(event)) return { ok: false, error: 'Not allowed.' }
+    try {
+      return await fn(event, ...args)
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err), code: err?.code }
+    }
+  }
+}
+
+function mapRunStatus(result) {
+  if (!result) return 'error'
+  if (result.status === 'completed') return result.goalReached === false ? 'error' : 'completed'
+  if (result.status === 'stopped') return 'stopped'
+  return 'error'
+}
+
+function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeService, workflowStore, isAgentBusy, getActiveAutoNav, setActiveAutoNav }) {
+  const tabsFor = (event) => getTabs(event, defaultTabs)
+  const winFor = (event) => tabsFor(event)?.win || BrowserWindow.fromWebContents(event.sender)
+
+  // Recorder channels (any tab; validated against the recorded webContents)
+  ipcMain.handle('teach:recorder-hello', (event) => teachModeService.recorderHello(event.sender.id))
+  ipcMain.on('teach:event', (event, payload) => teachModeService.handleRecorderEvent(event.sender.id, payload))
+
+  ipcMain.handle('teach:get-state', internalHandler((event) => teachModeService.getState(event.sender.id, tabsFor(event))))
+
+  ipcMain.handle('teach:start', internalHandler((event) => {
+    const tabs = tabsFor(event)
+    const tab = tabs?.getTabByWebContentsId(event.sender.id)
+    if (!tab) throw new Error('Start Teach Mode from a tab.')
+    return teachModeService.start(tabs, tab.id)
+  }))
+  ipcMain.handle('teach:finish', internalHandler(() => teachModeService.finish()))
+  ipcMain.handle('teach:cancel', internalHandler(() => teachModeService.cancel()))
+  ipcMain.handle('teach:upload', internalHandler((event) => teachModeService.upload(winFor(event), tabsFor(event))))
+
+  ipcMain.handle('teach:get-draft', internalHandler(() => teachModeService.getDraftForRenderer()))
+  ipcMain.handle('teach:draft:save', internalHandler((_, payload) => ({ ok: true, workflow: teachModeService.saveDraft(payload) })))
+  ipcMain.handle('teach:draft:discard', internalHandler((_, { draftId } = {}) => teachModeService.discardDraft(draftId)))
+  ipcMain.handle('teach:draft:retry', internalHandler((_, { draftId } = {}) => teachModeService.retryDraft(draftId)))
+  ipcMain.handle('teach:draft:teach-again', internalHandler((event, { draftId } = {}) => teachModeService.teachAgain(tabsFor(event), draftId)))
+
+  ipcMain.handle('workflows:list', internalHandler(() => ({ ok: true, items: workflowStore.list() })))
+  ipcMain.handle('workflows:get', internalHandler((_, id) => ({ ok: true, workflow: workflowStore.get(id) })))
+  ipcMain.handle('workflows:update', internalHandler((_, { id, patch } = {}) => {
+    const workflow = workflowStore.update(id, patch || {})
+    teachModeService.broadcast('workflows:changed', { id })
+    return { ok: true, workflow }
+  }))
+  ipcMain.handle('workflows:delete', internalHandler((_, id) => {
+    workflowStore.remove(id)
+    teachModeService.broadcast('workflows:changed', { id })
+    return { ok: true }
+  }))
+
+  let runningWorkflowId = null
+  ipcMain.handle('workflows:get-running', internalHandler(() => ({ ok: true, workflowId: runningWorkflowId })))
+
+  ipcMain.handle('workflows:run', internalHandler(async (event, { id, params } = {}) => {
+    if (isAgentBusy()) throw new Error('Another task is already running. Stop it first.')
+    if (teachModeService.session) throw new Error('Finish or cancel the Teach Mode recording first.')
+    const workflow = workflowStore.get(id)
+    if (!workflow) throw new Error('Task not found.')
+    resolveParamValues(workflow, params) // validate required inputs before starting
+
+    const tabs = tabsFor(event)
+    const win = winFor(event)
+    const service = new AutoNavService(tabs, aiSettingsService, win)
+    setActiveAutoNav(service)
+    runningWorkflowId = workflow.id
+
+    const finish = (status, extra = {}) => {
+      runningWorkflowId = null
+      workflowStore.recordRun(workflow.id, status)
+      teachModeService.broadcast('workflow:run-finished', { workflowId: workflow.id, status, ...extra })
+      teachModeService.broadcast('workflows:changed', { id: workflow.id })
+    }
+
+    service.startWorkflow(workflow, params || {}, {
+      onStarted: ({ tabId }) => {
+        teachModeService.broadcast('workflow:run-started', ({ tabs: t }) => ({
+          workflowId: workflow.id,
+          name: workflow.name,
+          stepCount: workflow.steps.length,
+          tabId,
+          inThisWindow: t === tabs
+        }))
+      }
+    }).then(result => {
+      finish(mapRunStatus(result), { summary: result.summary, error: result.error })
+    }).catch(err => {
+      console.error('[workflows:run] failed:', err)
+      teachModeService.broadcast('agent:status', { status: 'error', error: err.message })
+      finish('error', { error: err.message })
+    })
+
+    return { ok: true }
+  }))
+
+  ipcMain.handle('workflows:stop', internalHandler(() => {
+    getActiveAutoNav()?.stop()
+    return { ok: true }
+  }))
 }
 
 module.exports = { registerIpcHandlers }

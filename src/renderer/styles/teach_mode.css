@@ -1,0 +1,113 @@
+/* ── Teach Mode recording bar (shell, between toolbar and viewport) ── */
+
+.teach-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  background: var(--rec-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--rec-glow);
+}
+
+.teach-bar[hidden],
+.teach-bar [hidden] {
+  display: none !important;
+}
+
+.teach-bar-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--rec);
+  box-shadow: 0 0 0 0 var(--rec-glow);
+  animation: teach-pulse 1.4s ease-out infinite;
+}
+
+.teach-bar.is-notice .teach-bar-dot {
+  animation: none;
+  background: var(--text-secondary);
+}
+
+@keyframes teach-pulse {
+  0% { box-shadow: 0 0 0 0 var(--rec-glow); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.teach-bar-label {
+  font-weight: 600;
+  color: var(--rec);
+  letter-spacing: 0.2px;
+}
+
+.teach-bar-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.teach-bar-sep,
+.teach-bar-count {
+  color: var(--text-secondary);
+}
+
+.teach-bar-notice {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.teach-bar-spacer { flex: 1; }
+
+.teach-bar-actions,
+.teach-bar-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.teach-bar-btn {
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.teach-bar-btn:hover {
+  background: var(--glass-hover);
+}
+
+.teach-bar-btn.primary {
+  background: var(--rec);
+  border-color: var(--rec);
+  color: #fff;
+  font-weight: 600;
+}
+
+.teach-bar-btn.primary:hover {
+  box-shadow: 0 0 12px var(--rec-glow);
+}
+
+.teach-bar-btn.danger {
+  border-color: var(--rec-glow);
+  color: var(--rec);
+}
+
+.teach-bar-btn.icon {
+  width: 24px;
+  padding: 0;
+}

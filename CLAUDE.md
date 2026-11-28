@@ -118,6 +118,32 @@ All IPC is registered in `src/main/ipcHandlers.js` and bridged through `src/prel
 | `auth:start` | send | Open OAuth popup window |
 | `auth:success` / `auth:error` | on | Auth result callbacks |
 
+### `window.teach` / `window.workflows` (Teach Mode)
+Exposed by `viewPreload.js` on internal (`file://`) pages only; the shell gets `window.teach` (getState/finish/cancel/onState) and `window.workflowEvents` from `preload.js`. All handlers are in `registerTeachModeHandlers()` in `ipcHandlers.js` and reject non-`file://` senders.
+
+| Channel | Type | Description |
+|---|---|---|
+| `teach:start` / `finish` / `cancel` | invoke | Start recording the sender's tab / stop and analyze / discard |
+| `teach:get-state`, `teach:state` | invoke / on | `{ state: idle\|recording\|analyzing, actionCount, startedAt, isThisTab, inThisWindow, notice? }` |
+| `teach:upload` | invoke | Native file dialog → video → Gemini Files API → draft |
+| `teach:get-draft`, `teach:draft` | invoke / on | Current draft `{ draftId, phase, workflow?, reason?, error?, thumbnail? }` |
+| `teach:draft:save/discard/retry/teach-again` | invoke | Review-dialog actions |
+| `workflows:list/get/update/delete` | invoke | Saved tasks CRUD |
+| `workflows:run` / `workflows:stop` | invoke | Run a task (new tab, AI-guided replay) / stop it |
+| `workflows:changed`, `workflow:run-started/finished` | on | List + run notifications |
+| `teach:recorder-hello`, `teach:event`, `teach:arm/disarm` | recorder | Tab recorder ⇄ main (sender id + sessionId validated) |
+
+---
+
+## Teach Mode
+
+Plan: `Teach_mode_implementation_plan.md`. Code: `src/main/ai/features/teach_mode/`, `TasksScreen.html`, `tasksScreen.js`, `teachModeBar.js`.
+
+- **Record:** Home → Teach Mode toggle → recorder (inline in `viewPreload.js`) logs DOM events; `frameCapturer` grabs `capturePage()` JPEG frames (memory only). Shell shows the recording bar (`#teach-bar`, included in `sendLayoutBounds()`).
+- **Analyze:** always **Gemini** — voice-settings Gemini key first, then the general Gemini key (`TeachModeService.getAnalysisSettings`). One `generateContent` request per recording with structured JSON output; retries on 429.
+- **Run:** **OpenAI** key preferred (`AutoNavService._getWorkflowRunSettings`), falling back to normal Auto-Navigate settings. Reuses `AgentOrchestrator.run(prompt, { webContents, goalPrompt, maxSteps, beforeStep })`; `targetResolver` adds element-index hints from recorded selectors.
+- **Store:** `electron-store` file `workflows.json`. Sensitive inputs (passwords/OTP) are masked in the preload and never persisted.
+
 ---
 
 ## AI Provider System
@@ -242,3 +268,7 @@ Electron loads files directly from `src/` — no bundler/transpiler required.
 5. **IPC invoke vs send** — `ipcRenderer.invoke` returns a Promise (use for operations needing a response). `ipcRenderer.send` is fire-and-forget.
 
 6. **Gemini model naming** — The Gemini provider normalises model IDs: `gemini-2.5-flash` is passed as-is; bare names like `2.5-flash` are prefixed with `gemini-` automatically.
+
+7. **Tab preloads are sandboxed** — `viewPreload.js` can only `require('electron')`, so the Teach Mode recorder lives inline in it.
+
+8. **Shell overlays sit behind tab views** — anything modal (e.g. the Teach Mode review dialog) must be rendered inside an internal page (Tasks screen), not in `index.html`.

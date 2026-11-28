@@ -110,6 +110,68 @@ class AutoNavService {
   }
 
   /**
+   * Settings for running saved Teach Mode tasks: OpenAI is preferred (keeps the
+   * Gemini free-tier quota for recording analysis); falls back to the normal
+   * Auto-Navigate resolution if no OpenAI key is stored.
+   */
+  async _getWorkflowRunSettings() {
+    const openaiKey = await this.aiSettingsService.secretsStore.getApiKey('openai')
+    if (openaiKey) {
+      // Use the explicitly saved OpenAI model; never fall back to the shared
+      // "model" key, which may hold a Gemini model name.
+      const stored = this.aiSettingsService.settingsStore?.store?.get?.('model_openai')
+      const model = typeof stored === 'string' && stored.trim() && !stored.startsWith('gemini') ? stored.trim() : 'gpt-4.1-mini'
+      return { provider: 'openai', model, apiKey: openaiKey }
+    }
+    return this._getAutoNavSettings()
+  }
+
+  /**
+   * Runs a saved Teach Mode workflow in a new tab.
+   *
+   * @param {import('../teach_mode/workflowSchema').Workflow} workflow
+   * @param {Record<string,string>} params - run-time parameter values
+   * @param {Object} [hooks]
+   * @param {(info: {tabId: number}) => void} [hooks.onStarted]
+   * @returns {Promise<import('./autoNavTypes').AgentResult & {tabId: number}>}
+   */
+  async startWorkflow(workflow, params = {}, hooks = {}) {
+    if (this.isRunning) throw new Error('Another task is already running. Stop it first.')
+    const { prepareRun } = require('../teach_mode/workflowRunner')
+    const plan = prepareRun(workflow, params)
+    const executionSettings = await this._getWorkflowRunSettings()
+
+    this.isRunning = true
+    try {
+      const tabId = this.tabs.createTab(workflow.startUrl, false, true)
+      const webContents = this.tabs.tabs.get(tabId)?.view?.webContents
+      if (!webContents) throw new Error('Could not open a tab for this task.')
+      await waitForLoad(webContents, 15000)
+      if (hooks.onStarted) hooks.onStarted({ tabId })
+
+      const orchestrator = new AgentOrchestrator({
+        tabs: this.tabs,
+        aiSettingsService: this.aiSettingsService,
+        executionSettings,
+        onStepUpdate: (stepData) => this._send('agent:step', stepData),
+        onStatusChange: (statusData) => this._send('agent:status', statusData)
+      })
+      this.currentOrchestrator = orchestrator
+
+      const result = await orchestrator.run(workflow.name, {
+        webContents,
+        goalPrompt: plan.goalPrompt,
+        maxSteps: plan.maxSteps,
+        beforeStep: plan.beforeStep
+      })
+      return { ...result, tabId }
+    } finally {
+      this.isRunning = false
+      this.currentOrchestrator = null
+    }
+  }
+
+  /**
    * Stops any currently running agent session.
    */
   stop() {
@@ -123,6 +185,27 @@ class AutoNavService {
       this.win.webContents.send(channel, data)
     }
   }
+}
+
+function waitForLoad(webContents, timeoutMs) {
+  return new Promise(resolve => {
+    if (!webContents || webContents.isDestroyed()) return resolve()
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try {
+        webContents.removeListener('did-finish-load', finish)
+        webContents.removeListener('did-fail-load', finish)
+      } catch (_) {}
+      // Give client-side scripts a moment to render
+      setTimeout(resolve, 800)
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    webContents.once('did-finish-load', finish)
+    webContents.once('did-fail-load', finish)
+  })
 }
 
 module.exports = { AutoNavService }
