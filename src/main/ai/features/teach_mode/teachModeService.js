@@ -60,6 +60,7 @@ class TeachModeService {
     const state = s ? TEACH_STATE.RECORDING : (this.analyzing ? TEACH_STATE.ANALYZING : TEACH_STATE.IDLE)
     return {
       state,
+      sessionId: s && forTabs === this.sessionTabs && forWebContentsId === null ? s.id : undefined,
       startedAt: s?.startedAt || null,
       actionCount: s?.actionCount || 0,
       isThisTab: Boolean(s && forWebContentsId !== null && s.ownsWebContents(forWebContentsId)),
@@ -129,22 +130,53 @@ class TeachModeService {
     this.session = session
     this.sessionTabs = tabs
     session.start()
+    session.onWindowClosed = () => { if (this.session === session) this.cancel() }
+    tabs.win.once('closed', session.onWindowClosed)
     this.broadcastState()
     return { ok: true }
   }
 
   async _autoStop(session, reason) {
     if (this.session !== session) return
-    if (session.actionCount >= LIMITS.MIN_ACTIONS) {
-      await this.finish(reason)
-    } else {
-      this.cancel(reason)
+    if (this.sessionTabs.win.isDestroyed()) return this.cancel(reason)
+    await this.finish(reason)
+  }
+
+  receiveAudio({ id, clips, error } = {}) {
+    const session = this.session
+    if (session?.id !== id || !session?.resolveAudio) return
+    let size = 0
+    const audio = []
+    for (const clip of Array.isArray(clips) ? clips : []) {
+      if (!['mic', 'device'].includes(clip?.source) || !(clip.bytes instanceof Uint8Array)) continue
+      size += clip.bytes.byteLength
+      if (size > 8 * 1024 * 1024) {
+        error = 'The audio recording exceeded the capture limit.'
+        break
+      }
+      audio.push({ source: clip.source, offset: Number(clip.offset) || 0, bytes: Buffer.from(clip.bytes) })
     }
+    session.resolveAudio({ audio, error })
+  }
+
+  collectAudio(session, shell) {
+    return new Promise(resolve => {
+      const timer = setTimeout(() => session.resolveAudio({ audio: [], error: 'Audio capture did not respond.' }), 5000)
+      session.resolveAudio = result => {
+        clearTimeout(timer)
+        session.resolveAudio = null
+        resolve(result)
+      }
+      try { shell.send('teach:audio-flush', session.id) }
+      catch (_) { session.resolveAudio({ audio: [], error: 'The recording window closed.' }) }
+    })
   }
 
   cancel(notice) {
     if (!this.session) return { ok: true }
     const tabs = this.sessionTabs
+    tabs.win.off('closed', this.session.onWindowClosed)
+    this.session.resolveAudio?.({ audio: [] })
     this.session.discard()
     this.session = null
     this.sessionTabs = null
@@ -156,12 +188,16 @@ class TeachModeService {
     const session = this.session
     if (!session) return { ok: false, error: 'No recording in progress.' }
     const tabs = this.sessionTabs
+    if (session.finishing) return { ok: true }
+    session.finishing = true
+    const [recording, captured] = await Promise.all([session.stop(), this.collectAudio(session, tabs.win.webContents)])
+    if (this.session !== session) return { ok: false, error: 'Recording discarded.' }
+    tabs.win.off('closed', session.onWindowClosed)
+    recording.audio = captured.audio
     this.session = null
     this.sessionTabs = null
-
-    const recording = await session.stop()
     this.analyzing = true
-    this.broadcastState(notice, tabs)
+    this.broadcastState(captured.error || notice, tabs)
 
     this._setDraftFresh({
       source: 'recording',
@@ -224,7 +260,7 @@ class TeachModeService {
         })
       } else {
         const r = draft.recording
-        result = await analyzeRecording({ actions: r.actions, frames: r.frames, startedAt: r.startedAt, settings, onRetry })
+        result = await analyzeRecording({ ...r, settings, onRetry })
       }
       if (!stillCurrent()) return
       if (result.valid) {

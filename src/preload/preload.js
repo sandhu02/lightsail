@@ -55,6 +55,11 @@ contextBridge.exposeInMainWorld('agent', {
   onStatus: (cb) => ipcRenderer.on('agent:status', (_, data) => cb(data))
 })
 
+contextBridge.exposeInMainWorld('teachAudio', {
+  onFlush: cb => ipcRenderer.on('teach:audio-flush', (_, id) => cb(id)),
+  flushed: (id, clips, error) => ipcRenderer.send('teach:audio-ready', { id, clips, error })
+})
+
 // Teach Mode controls for the shell recording bar + task run notifications
 contextBridge.exposeInMainWorld('teach', {
   getState: () => ipcRenderer.invoke('teach:get-state'),

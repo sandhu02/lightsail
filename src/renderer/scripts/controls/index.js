@@ -115,6 +115,14 @@ contentEl.addEventListener('change', (event) => {
   }
 })
 
+// Default search engine — saved in localStorage; the shell and Home read it on every search
+contentEl.addEventListener('change', (event) => {
+  if (event.target.id !== 'search-engine-select') return
+  if (window.lightSailSearch?.set(event.target.value)) {
+    controlsState.search.engine = event.target.value
+  }
+})
+
 async function init() {
   await hydrateAiSettingsState(controlsState)
 

@@ -89,7 +89,7 @@ All IPC is registered in `src/main/ipcHandlers.js` and bridged through `src/prel
 | `tab:navigate` | send | Navigate tab to URL |
 | `tab:back/forward/reload` | send | Navigation controls |
 | `layout:update` | send | Push sidebar/toolbar dimensions to BrowserView |
-| `tab:created/closed/switched/title/favicon/url` | on | Tab state change events |
+| `tab:created/closed/switched/title/favicon/url/loading` | on | Tab state and per-tab load changes. Switch events include the current loading state |
 
 ### `window.ai`
 | Channel | Type | Description |
@@ -142,6 +142,7 @@ Exposed by `viewPreload.js` on internal (`file://`) pages only; the shell gets `
 |---|---|---|
 | `teach:start` / `finish` / `cancel` | invoke | Start recording the sender's tab / stop and analyze / discard |
 | `teach:get-state`, `teach:state` | invoke / on | `{ state: idle\|recording\|analyzing, actionCount, startedAt, isThisTab, inThisWindow, notice? }` |
+| `teach:audio-flush`, `teach:audio-ready` | shell ⇄ main | Finalize both selected sources for the owning session before analysis |
 | `teach:upload` | invoke | Native file dialog → video → Gemini Files API → draft |
 | `teach:get-draft`, `teach:draft` | invoke / on | Current draft `{ draftId, phase, workflow?, reason?, error?, thumbnail? }` |
 | `teach:draft:save/discard/retry/teach-again` | invoke | Review-dialog actions |
@@ -156,12 +157,21 @@ Exposed by `viewPreload.js` on internal (`file://`) pages only; the shell gets `
 
 Plan: `Teach_mode_implementation_plan.md`. Code: `src/main/ai/features/teach_mode/`, `TasksScreen.html`, `tasksScreen.js`, `teachModeBar.js`.
 
-- **Record:** Home → Teach Mode toggle → recorder (inline in `viewPreload.js`) logs DOM events; `frameCapturer` grabs `capturePage()` JPEG frames (memory only). Shell shows the recording bar (`#teach-bar`, included in `sendLayoutBounds()`).
-- **Analyze:** always **Gemini** — voice-settings Gemini key first, then the general Gemini key (`TeachModeService.getAnalysisSettings`). One `generateContent` request per recording with structured JSON output; retries on 429.
-- **Run:** **OpenAI** key preferred (`AutoNavService._getWorkflowRunSettings`), falling back to normal Auto-Navigate settings. Reuses `AgentOrchestrator.run(prompt, { webContents, goalPrompt, maxSteps, beforeStep })`; `targetResolver` adds element-index hints from recorded selectors.
+- **Recording.** Start Teach on Home. DOM events and JPEG snapshots follow the active tab in the recording window. Switching into a Ghost tab ends the recording.
+- **Audio.** The shell recording bar has independent Microphone and Device audio toggles, initially off. `teachAudio.js` records a separate WebM/Opus clip for each enabled interval. The Windows device source uses Electron loopback. The display grant is restricted to the recording shell's main frame and a user gesture. Video tracks are released immediately. Finish collects the clips, including when triggered by Home or a recording limit. Cancel releases the tracks and discards the session.
+- **Analysis.** Gemini receives the normalized events, selected screenshots and timestamped audio. It uses the voice-settings Gemini key first, then the general Gemini key. Clear spoken instructions alone can produce a draft. Review the ordered outcomes, editable parameters and delivery destination on Tasks before saving.
+- **Replay.** Saved tasks prefer an OpenAI key and fall back to the normal Auto-Nav settings. A `task` step describes an outcome such as finding matching email or delivering a report. Runs use current site data. Existing click/type workflows retain recorded target hints. Replay has a 150-step minimum budget and a 300-step ceiling.
 - **Store:** `electron-store` file `workflows.json`. Sensitive inputs (passwords/OTP) are masked in the preload and never persisted.
 
 ---
+
+## Auto-Nav execution
+
+Auto-Nav allows 150 actions per run. The shared orchestrator keeps the goal, current snapshot, named working notes, recent action summaries and up to three complete tool exchanges. Notes and the prepared document live in memory for that run. Task tabs include the initial tab, tabs opened by the agent, and links opened from those tabs. Stop cancels an in-flight provider call or rate-limit wait.
+
+- Use `read_text` with its continuation offset for long sources. `save_note` carries findings and their source URLs across pages.
+- `create_document` builds an editable Word package with a title, headings, lists and paragraphs. `attach_document` transfers that generated file to a web upload input or file chooser. `paste_content` uses the system clipboard and the focused web editor for formatted documents or tab-separated spreadsheet rows.
+- Gmail, Word for the web, Docs, Sheets and Drive workflows operate through the signed-in browser session. Their pages supply the evidence for sent, uploaded or saved status.
 
 ## AI Provider System
 
@@ -224,7 +234,7 @@ window.voiceInputManager.stop()
 **Shell layout:** frameless window (`titleBarStyle: 'hidden'` + `titleBarOverlay` on Win/Linux, `hiddenInset` on macOS). `#chrome` = tab strip (`-webkit-app-region: drag`; interactive children must be `no-drag`) + toolbar + Teach bar. Tab views start at `#chrome`'s height with `sidebarWidth: 0`. Overlay colours follow the theme via `window.windowChrome.setTitleBarColors` → `window:titlebar-colors`.
 
 **Layout state classes on `#app`:**
-- `ask-ai-open` — slides in Ask AI panel (right), shifts main content
+- `ask-ai-open` slides the panel in from the right. A ResizeObserver synchronizes the native view to the animated viewport, including resize, reversal and reduced-motion mode. The reload icon follows Electron load events for the active tab.
 - `auto-nav-mode` — switches the Ask AI side panel input between page Q&A and Auto Navigate
 
 **Internal pages are single-instance.** `TabsManager._findInternalTab()` keys them by file name (Home is exempt). `createTab`, `navigateTab` and in-page link clicks (`will-navigate`) switch to the open tab instead of opening another one; a `#section` in the requested URL is followed (e.g. toolbar Downloads → `HistoryScreen.html#downloads`).
@@ -237,6 +247,7 @@ window.voiceInputManager.stop()
 
 ```bash
 npm start    # Launches Electron (no build step needed)
+npm test     # Isolated Electron regression using local pages, synthetic audio and scripted provider responses
 ```
 
 Electron loads files directly from `src/` — no bundler/transpiler required.

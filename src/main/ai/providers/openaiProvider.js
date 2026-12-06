@@ -26,11 +26,12 @@ async function generateWithOpenAI({ apiKey, model, systemPrompt, userPrompt }) {
   return data?.choices?.[0]?.message?.content?.trim() || ''
 }
 
-async function generateWithOpenAITools({ apiKey, model, messages, tools }) {
+async function generateWithOpenAITools({ apiKey, model, messages, tools, signal }) {
   if (!apiKey) throw new Error('OpenAI API key is missing. Set it in Controls > AI Settings.')
 
   const selectedModel = model || 'gpt-4o'
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

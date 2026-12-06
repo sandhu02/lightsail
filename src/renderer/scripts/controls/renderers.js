@@ -155,7 +155,7 @@ export const sectionRenderers = {
     `
       ${rowTemplate('Help Center', 'Browse guides, fixes, and FAQs.', '<button class="btn subtle" type="button">Open</button>')}
       ${rowTemplate('Keyboard Shortcuts', 'See all productivity shortcuts.', '<button class="btn subtle" type="button">View</button>')}
-      ${rowTemplate('About LightSail', 'Version 0.1.0 (UI preview)', '<span class="chip">Up to date</span>')}
+      ${rowTemplate('About LightSail', 'Version 0.1.0', '<span class="chip">Up to date</span>')}
     `
   ),
 
@@ -209,12 +209,12 @@ export const sectionRenderers = {
     `
       ${rowTemplate(
         'Search engine',
-        'You can add more providers later.',
+        'Used for searches typed in the address bar and on the Home page.',
         `
           <select id="search-engine-select">
-            <option ${state.search.engine === 'Google' ? 'selected' : ''}>Google</option>
-            <option ${state.search.engine === 'Bing' ? 'selected' : ''}>Bing</option>
-            <option ${state.search.engine === 'DuckDuckGo' ? 'selected' : ''}>DuckDuckGo</option>
+            ${(window.lightSailSearch?.engines || [{ id: 'google', label: 'Google' }])
+              .map(engine => `<option value="${engine.id}" ${state.search.engine === engine.id ? 'selected' : ''}>${engine.label}</option>`)
+              .join('')}
           </select>
         `
       )}

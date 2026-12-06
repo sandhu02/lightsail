@@ -18,6 +18,8 @@ async function generateLLMResponse({ settings, systemPrompt, userPrompt }) {
   throw new Error(`Unsupported AI provider: ${provider}`)
 }
 
+const { setTimeout: delay } = require('node:timers/promises')
+
 const RATE_LIMIT_RETRIES = 2
 
 /**
@@ -39,22 +41,22 @@ async function generateWithTools(args) {
       }
       const waitMs = (attempt + 1) * 15000
       console.warn(`[llmGateway] Rate limited, retrying in ${waitMs / 1000}s...`)
-      await new Promise(r => setTimeout(r, waitMs))
+      await delay(waitMs, undefined, { signal: args.signal })
     }
   }
 }
 
-async function generateWithToolsOnce({ settings, messages, tools }) {
+async function generateWithToolsOnce({ settings, messages, tools, signal }) {
   const provider = settings.provider || 'gemini'
   const model = settings.model
   const apiKey = settings.apiKey || ''
 
   if (provider === 'openai') {
-    return generateWithOpenAITools({ apiKey, model, messages, tools })
+    return generateWithOpenAITools({ apiKey, model, messages, tools, signal })
   }
 
   if (provider === 'gemini') {
-    return generateWithGeminiTools({ apiKey, model, messages, tools })
+    return generateWithGeminiTools({ apiKey, model, messages, tools, signal })
   }
 
   throw new Error(`Unsupported AI provider for tool calling: "${provider}". Auto-Navigation requires Gemini or OpenAI. Please set a Gemini or OpenAI API key in Controls > AI Settings.`)

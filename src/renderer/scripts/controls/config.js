@@ -16,7 +16,7 @@ export const controlsState = {
     mode: 'continue'
   },
   search: {
-    engine: 'Google'
+    engine: window.lightSailSearch?.get() || 'google'
   },
   ai: {
     provider: 'gemini',

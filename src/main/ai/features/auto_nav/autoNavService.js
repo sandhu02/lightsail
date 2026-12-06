@@ -81,32 +81,25 @@ class AutoNavService {
       throw new Error('No active browser tab found.')
     }
 
-    // Resolve compatible AI execution settings
-    const executionSettings = await this._getAutoNavSettings()
-
-    this.isRunning = true
-
-    const orchestrator = new AgentOrchestrator({
-      tabs: this.tabs,
-      aiSettingsService: this.aiSettingsService,
-      executionSettings,
-      onStepUpdate: (stepData) => {
-        this._send('agent:step', stepData)
-      },
-      onStatusChange: (statusData) => {
-        this._send('agent:status', statusData)
-      }
-    })
-
-
-    this.currentOrchestrator = orchestrator
-
+    const orchestrator = this._beginRun()
     try {
-      return await orchestrator.run(prompt.trim())
+      orchestrator.executionSettings = await this._getAutoNavSettings()
+      return await orchestrator.run(prompt.trim(), { webContents: activeWebContents })
     } finally {
       this.isRunning = false
       this.currentOrchestrator = null
     }
+  }
+
+  _beginRun() {
+    this.isRunning = true
+    this.currentOrchestrator = new AgentOrchestrator({
+      tabs: this.tabs,
+      aiSettingsService: this.aiSettingsService,
+      onStepUpdate: step => this._send('agent:step', step),
+      onStatusChange: status => this._send('agent:status', status)
+    })
+    return this.currentOrchestrator
   }
 
   /**
@@ -139,24 +132,15 @@ class AutoNavService {
     if (this.isRunning) throw new Error('Another task is already running. Stop it first.')
     const { prepareRun } = require('../teach_mode/workflowRunner')
     const plan = prepareRun(workflow, params)
-    const executionSettings = await this._getWorkflowRunSettings()
-
-    this.isRunning = true
+    const orchestrator = this._beginRun()
     try {
+      orchestrator.executionSettings = await this._getWorkflowRunSettings()
+      if (orchestrator.aborted) return { status: 'stopped', goalReached: false, totalSteps: 0 }
       const tabId = this.tabs.createTab(workflow.startUrl, false, true)
       const webContents = this.tabs.tabs.get(tabId)?.view?.webContents
       if (!webContents) throw new Error('Could not open a tab for this task.')
       await waitForLoad(webContents, 15000)
       if (hooks.onStarted) hooks.onStarted({ tabId })
-
-      const orchestrator = new AgentOrchestrator({
-        tabs: this.tabs,
-        aiSettingsService: this.aiSettingsService,
-        executionSettings,
-        onStepUpdate: (stepData) => this._send('agent:step', stepData),
-        onStatusChange: (statusData) => this._send('agent:status', statusData)
-      })
-      this.currentOrchestrator = orchestrator
 
       const result = await orchestrator.run(workflow.name, {
         webContents,
@@ -189,7 +173,7 @@ class AutoNavService {
 
 function waitForLoad(webContents, timeoutMs) {
   return new Promise(resolve => {
-    if (!webContents || webContents.isDestroyed()) return resolve()
+    if (!webContents || webContents.isDestroyed() || !webContents.isLoading()) return resolve()
     let settled = false
     const finish = () => {
       if (settled) return

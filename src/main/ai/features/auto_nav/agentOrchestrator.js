@@ -7,7 +7,8 @@ const { MAX_STEPS, AGENT_STATUS, STEP_STATUS } = require('./autoNavTypes')
 const { TOOL_DEFINITIONS } = require('./toolDefinitions')
 const { SYSTEM_PROMPT, buildStepPrompt, buildGoalPrompt } = require('./promptTemplates')
 const { buildDOMSnapshot, snapshotToText, cleanupMarkers } = require('./domSnapshotBuilder')
-const { ActionExecutor } = require('./actionExecutor')
+const { setTimeout: delay } = require('node:timers/promises')
+const { ActionExecutor, isUrlSafe } = require('./actionExecutor')
 const { generateWithTools } = require('../../core/llmGateway')
 
 class AgentOrchestrator {
@@ -25,6 +26,7 @@ class AgentOrchestrator {
     this.onStepUpdate = onStepUpdate || (() => {})
     this.onStatusChange = onStatusChange || (() => {})
     this.aborted = false
+    this.controller = new AbortController()
     this.status = AGENT_STATUS.IDLE
   }
 
@@ -33,6 +35,7 @@ class AgentOrchestrator {
    */
   stop() {
     this.aborted = true
+    this.controller.abort()
   }
 
   /**
@@ -48,7 +51,7 @@ class AgentOrchestrator {
    * @returns {Promise<import('./autoNavTypes').AgentResult>}
    */
   async run(prompt, opts = {}) {
-    const webContents = opts.webContents || this.tabs.getActiveWebContents()
+    let webContents = opts.webContents || this.tabs.getActiveWebContents()
     const maxSteps = Number.isFinite(opts.maxSteps) && opts.maxSteps > 0 ? opts.maxSteps : MAX_STEPS
     const beforeStep = typeof opts.beforeStep === 'function' ? opts.beforeStep : null
     const executedActions = []
@@ -56,7 +59,6 @@ class AgentOrchestrator {
       throw new Error('No active browser tab found to navigate')
     }
 
-    this.aborted = false
     this.status = AGENT_STATUS.RUNNING
     this.onStatusChange({ status: AGENT_STATUS.RUNNING })
 
@@ -81,12 +83,24 @@ class AgentOrchestrator {
     } catch (e) {}
 
     const executor = new ActionExecutor(webContents)
+    const rootId = this.tabs.getTabByWebContentsId(webContents.id)?.id
+    const taskTabs = new Set([rootId])
+    let nextTab = null
+    const onChild = (parentId, childId) => {
+      if (!taskTabs.has(parentId)) return
+      taskTabs.add(childId)
+      if (this.tabs.tabs.get(parentId)?.view.webContents === webContents) nextTab = childId
+    }
+    this.tabs.on('tab-opened-from', onChild)
+    // Retain complete call/result pairs. Old snapshots are never resubmitted.
+    const recentTurns = []
+    const activity = []
     let stepCount = 0
     let finalSummary = ''
     let goalReached = false
     let runError = null
 
-    const conversationHistory = [
+    const instructions = [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: opts.goalPrompt || buildGoalPrompt(prompt) }
     ]
@@ -96,6 +110,20 @@ class AgentOrchestrator {
 
       while (!this.aborted && stepCount < maxSteps) {
         const currentStep = stepCount + 1
+        for (const id of taskTabs) if (!this.tabs.tabs.has(id)) taskTabs.delete(id)
+        if (webContents.isDestroyed() && !nextTab) nextTab = [...taskTabs].at(-1)
+        if (nextTab && taskTabs.has(nextTab)) {
+          await cleanupMarkers(webContents)
+          webContents.removeListener('dialog', onDialog)
+          webContents.removeListener('will-prevent-unload', onWillPreventUnload)
+          webContents = this.tabs.tabs.get(nextTab).view.webContents
+          this.tabs.switchTab(nextTab)
+          webContents.on('dialog', onDialog)
+          webContents.on('will-prevent-unload', onWillPreventUnload)
+          executor.webContents = webContents
+        }
+        nextTab = null
+        if (webContents.isDestroyed()) { runError = 'The task tab was closed.'; break }
 
         // 1. Observe: Capture DOM snapshot
         let snapshot = null
@@ -124,10 +152,20 @@ class AgentOrchestrator {
             if (hint) stepContent += `\n\n${hint}`
           } catch (_) {}
         }
-        conversationHistory.push({
-          role: 'user',
-          content: stepContent
+        const tabList = [...taskTabs].map(id => {
+          const tab = this.tabs.tabs.get(id)
+          return id + (tab.view.webContents === webContents ? ' (current)' : '') + ' ' + tab.title
         })
+        const notes = [...executor.notes].map(([key, value]) => key + ': ' + value)
+        const context = [
+          'Step budget: ' + currentStep + '/' + maxSteps,
+          'Task tabs: ' + tabList.join(', '),
+          'Prepared document: ' + (executor.document?.name || 'none'),
+          'Working notes:\n' + (notes.join('\n') || '(empty)'),
+          'Recent activity:\n' + activity.slice(-12).join('\n'),
+          stepContent
+        ].join('\n\n')
+        const conversationHistory = [...instructions, ...recentTurns.flat(), { role: 'user', content: context }]
 
         // 2. Think: Call LLM with tool definitions
         this.onStepUpdate({
@@ -169,9 +207,11 @@ class AgentOrchestrator {
           llmResponse = await generateWithTools({
             settings: executionSettings,
             messages: conversationHistory,
-            tools: TOOL_DEFINITIONS
+            tools: TOOL_DEFINITIONS,
+            signal: this.controller.signal
           })
         } catch (err) {
+          if (this.aborted) break
           runError = `AI provider error: ${err.message}`
           this.onStepUpdate({
             step: currentStep,
@@ -198,26 +238,40 @@ class AgentOrchestrator {
             timestamp: Date.now()
           })
 
-          const actionResult = await executor.execute(toolName, toolArgs)
+          let actionResult
+          if (toolName === 'open_tab' && isUrlSafe(toolArgs.url)) {
+            const source = this.tabs.getTabByWebContentsId(webContents.id)
+            nextTab = this.tabs.createTab(toolArgs.url, Boolean(source?.isGhost), true)
+            taskTabs.add(nextTab)
+            actionResult = { success: true, message: 'Opened task tab ' + nextTab }
+          } else if (toolName === 'switch_tab' && taskTabs.has(toolArgs.id) && this.tabs.tabs.has(toolArgs.id)) {
+            nextTab = toolArgs.id
+            actionResult = { success: true, message: 'Selected task tab ' + nextTab }
+          } else if (toolName === 'switch_tab' || toolName === 'open_tab') {
+            actionResult = { success: false, message: 'Choose a listed task tab or an absolute HTTP(S) URL.' }
+          } else {
+            actionResult = await executor.execute(toolName, toolArgs)
+          }
 
-          conversationHistory.push({
+          const turn = [{ role: 'user', content: 'Step ' + currentStep + ' on ' + snapshot.title }, {
             role: 'assistant',
             tool_calls: [{
               id: toolCallId,
+              ...(llmResponse.thoughtSignature ? { thoughtSignature: llmResponse.thoughtSignature } : {}),
               type: 'function',
               function: {
                 name: toolName,
                 arguments: JSON.stringify(toolArgs)
               }
             }]
-          })
-
-          conversationHistory.push({
+          }, {
             role: 'tool',
             tool_call_id: toolCallId,
             name: toolName,
             content: JSON.stringify(actionResult)
-          })
+          }]
+          recentTurns.push(turn)
+          if (recentTurns.length > 3) recentTurns.shift()
 
           const isSuccess = Boolean(actionResult.success)
           executedActions.push({ tool: toolName, success: isSuccess })
@@ -232,22 +286,22 @@ class AgentOrchestrator {
             timestamp: Date.now()
           })
 
+          activity.push(currentStep + '. ' + toolName + ': ' + resultText.slice(0, 250))
           if (toolName === 'done') {
-            this.status = AGENT_STATUS.COMPLETED
-            goalReached = toolArgs.success !== false
+            goalReached = actionResult.success
+            this.status = goalReached ? AGENT_STATUS.COMPLETED : AGENT_STATUS.ERROR
             finalSummary = toolArgs.summary || resultText
             stepCount++
             break
           }
 
           // Allow the page time to respond to user action (load, re-render, AJAX)
-          await new Promise(r => setTimeout(r, 1500))
+          if (!['save_note', 'create_document', 'read_text', 'wait'].includes(toolName)) {
+            await delay(750, undefined, { signal: this.controller.signal }).catch(() => {})
+          }
         } else {
           // Plain text response from LLM
-          conversationHistory.push({
-            role: 'assistant',
-            content: llmResponse.text || ''
-          })
+          activity.push('No action taken. Choose one tool for the next step.')
 
           this.onStepUpdate({
             step: currentStep,
@@ -264,11 +318,15 @@ class AgentOrchestrator {
         this.status = AGENT_STATUS.STOPPED
       } else if (runError) {
         this.status = AGENT_STATUS.ERROR
-      } else if (this.status !== AGENT_STATUS.COMPLETED && stepCount >= maxSteps) {
+      } else if (this.status === AGENT_STATUS.RUNNING && stepCount >= maxSteps) {
         this.status = AGENT_STATUS.MAX_STEPS_REACHED
         finalSummary = `Reached maximum limit of ${maxSteps} steps.`
       }
+    } catch (error) {
+      this.status = this.aborted ? AGENT_STATUS.STOPPED : AGENT_STATUS.ERROR
+      if (!this.aborted) runError = error.message
     } finally {
+      this.tabs.off('tab-opened-from', onChild)
       // Clean up event listeners and markers
       try {
         webContents.removeListener('dialog', onDialog)

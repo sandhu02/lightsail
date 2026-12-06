@@ -1,6 +1,7 @@
 const { WebContentsView, BrowserWindow, session, shell } = require('electron')
 const { contextMenuFunction } = require('./menus/contextMenu')
 const path = require('path')
+const { EventEmitter } = require('node:events')
 const { _isInternalPage } = require('../utils/_isInternalPage')
 
 // ERR_ABORTED (-3) just means a newer navigation (link click, redirect, back)
@@ -10,7 +11,7 @@ function _logLoadError(url, id, err) {
   console.error(`Failed to load URL ${url} in tab ${id}:`, err)
 }
 
-class TabManager {
+class TabManager extends EventEmitter {
   static instances = new Map() // win.id -> TabManager
   static createWindowFn = null
   static history = null         // shared HistoryManager (set in main.js)
@@ -30,6 +31,7 @@ class TabManager {
   }
 
   constructor(win) {
+    super()
     this.win = win
     this.tabs = new Map()   // tabId -> { view, url, title, favicon, isGhost, isGhostPartition }
     this.activeTabId = null
@@ -137,6 +139,13 @@ class TabManager {
   }
 
   _attachViewEvents(id, view) {
+    const notifyLoading = loading => {
+      if (this.tabs.get(id)?.view === view) this._send('tab:loading', { id, loading })
+    }
+    view.webContents.on('did-start-loading', () => notifyLoading(true))
+    view.webContents.on('did-stop-loading', () => notifyLoading(false))
+    view.webContents.on('render-process-gone', () => notifyLoading(false))
+
     view.webContents.on('context-menu', (e, params) => {
       contextMenuFunction(this.win, view.webContents, params, this, id)
     })
@@ -150,7 +159,8 @@ class TabManager {
         }
         const currentTab = this.tabs.get(id)
         const isGhost = Boolean(currentTab?.isGhost)
-        this.createTab(targetUrl, isGhost, true)
+        const childId = this.createTab(targetUrl, isGhost, true)
+        this.emit('tab-opened-from', id, childId)
       }
       return { action: 'deny' }
     })
@@ -369,8 +379,6 @@ class TabManager {
     this.win.contentView.addChildView(view)
     this._resizeView(view)
 
-    view.webContents.loadURL(finalUrl).catch(err => _logLoadError(finalUrl, id, err))
-
     const initialTitle = isInternal ? this._getInternalTabTitle(finalUrl) : 'New Tab'
 
     this.tabs.set(id, { 
@@ -382,13 +390,14 @@ class TabManager {
       isGhostPartition: wantsGhost 
     })
 
+    this._send('tab:created', { id, url: finalUrl })
+    view.webContents.loadURL(finalUrl).catch(err => _logLoadError(finalUrl, id, err))
     if (activate) {
       this.switchTab(id)
     } else {
       view.setVisible(false)
     }
 
-    this._send('tab:created', { id, url: finalUrl })
     if (wantsGhost) {
       this._send('tab:ghost-mode', { id, isGhost: true })
     }
@@ -406,13 +415,15 @@ class TabManager {
       view.setVisible(tabId === id)
     }
     this.activeTabId = id
+    this._resizeView(this.tabs.get(id)?.view)
 
     const url = this.getTabUrl(id);
     const displayUrl = _isInternalPage(url) ? '' : url
     const tab = this.tabs.get(id)
     if (tab) tab.url = url
 
-    this._send('tab:switched', { id, url: displayUrl, isGhost: Boolean(tab?.isGhost) })
+    this._send('tab:switched', { id, url: displayUrl, isGhost: Boolean(tab?.isGhost), loading: Boolean(tab?.view.webContents.isLoading()) })
+    this.emit('active-tab-changed', id)
   }
 
   closeTab(id) {
@@ -490,9 +501,7 @@ class TabManager {
       this.bottomInset = bottomInset
     }
 
-    for (const { view } of this.tabs.values()) {
-      this._resizeView(view)
-    }
+    this._resizeView(this.tabs.get(this.activeTabId)?.view)
   }
 
   _send(channel, data) {

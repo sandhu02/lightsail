@@ -100,6 +100,13 @@
         read_text: args.index !== undefined ? `Reading text from element [${args.index}]...` : (args.selector ? `Reading text from "${args.selector}"...` : 'Reading page text / article...'),
         copy_to_clipboard: args.text ? `Copying text to clipboard...` : (args.index !== undefined ? `Copying text from element [${args.index}] to clipboard...` : 'Copying to clipboard...'),
         paste_text: args.index !== undefined ? `Pasting text into element [${args.index}]...` : 'Pasting text into editor...',
+        save_note: 'Saving research note…',
+        open_tab: 'Opening task tab…',
+        switch_tab: 'Switching task tab…',
+        create_document: 'Formatting Word document…',
+        attach_document: 'Attaching Word document…',
+        paste_content: 'Pasting into the editor…',
+        press_key: 'Pressing ' + args.key + '…',
         done: args.summary || 'Task completed.'
       }
       detailText = details[data.tool] || detailText

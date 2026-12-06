@@ -3,7 +3,19 @@
  * Declares the schema exposed to the LLM for function calling.
  */
 
+function tool(name, description, properties, required = []) {
+  return { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } }
+}
+const string = { type: 'string' }
+const number = { type: 'number' }
 const TOOL_DEFINITIONS = [
+  tool('save_note', 'Save or update a named research finding or progress checkpoint for this run. Include source URLs and the next outstanding outcome.', { key: string, text: string }, ['key', 'text']),
+  tool('open_tab', 'Open an HTTP(S) URL in a new task tab, preserving the current page.', { url: string }, ['url']),
+  tool('switch_tab', 'Return to a tab listed under Task tabs.', { id: number }, ['id']),
+  tool('press_key', 'Press an editor key in the focused field or grid.', { key: { type: 'string', enum: ['Enter', 'Tab', 'Escape', 'Up', 'Down', 'Left', 'Right', 'Space', 'Backspace'] } }, ['key']),
+  tool('create_document', 'Prepare a Word .docx for attachment, upload or rich paste. Supply a title and complete body with # headings, paragraphs and - bullets.', { title: string, body: string }, ['title', 'body']),
+  tool('attach_document', 'Attach the prepared Word document to the current upload input or attach-file button. Verify the filename and upload completion on the page.', { index: number }, ['index']),
+  tool('paste_content', 'Native paste into the currently focused web editor. Omit text for the formatted prepared document, or supply text with tabs and newlines for a Sheets range. Click the editor or starting cell first.', { text: string }),
   {
     type: 'function',
     function: {
@@ -151,6 +163,7 @@ const TOOL_DEFINITIONS = [
             type: 'string',
             description: 'Optional CSS selector to read text from (e.g. "article", "main", ".story-content", "h1, p"). If neither index nor selector is provided, extracts the main article or readable page content.'
           },
+          offset: { type: 'number', description: 'Character offset to continue a previous read of the same content.' },
           maxLength: {
             type: 'number',
             description: 'Maximum characters to read (default 8000, max 20000).'

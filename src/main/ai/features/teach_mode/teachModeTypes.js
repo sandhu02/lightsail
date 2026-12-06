@@ -30,7 +30,7 @@ const LIMITS = {
   MIN_ACTIONS: 2
 }
 
-const STEP_ACTIONS = ['navigate', 'click', 'type', 'select', 'press_key', 'scroll', 'wait', 'copy', 'paste']
+const STEP_ACTIONS = ['navigate', 'click', 'type', 'select', 'press_key', 'scroll', 'wait', 'copy', 'paste', 'task']
 
 const UPLOAD_MIME_TYPES = {
   '.mp4': 'video/mp4',

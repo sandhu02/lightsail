@@ -57,6 +57,7 @@ button { font-family: inherit; }
 }
 
 #workspace {
+  overflow: clip;
   flex: 1;
   min-height: 0;
   position: relative;
@@ -407,6 +408,7 @@ button { font-family: inherit; }
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
+#reload.is-loading svg { animation: spin 850ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ══════════════ Page area ══════════════ */
@@ -416,11 +418,7 @@ button { font-family: inherit; }
   display: flex;
   flex-direction: column;
   position: relative;
-  transition: margin-right 0.24s var(--ease);
 }
-
-#app.ask-ai-open #main-content { margin-right: var(--ask-ai-width, 360px); }
-#app.ask-ai-resizing #main-content { transition: none; }
 
 #viewport {
   flex: 1;
@@ -429,25 +427,32 @@ button { font-family: inherit; }
 
 /* ══════════════ Ask AI panel ══════════════ */
 .ask-ai-panel {
-  position: absolute;
-  top: 0;
-  right: 0;
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
   width: var(--ask-ai-width, 360px);
   height: 100%;
   background: var(--bg);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  transform: translateX(100%);
+  margin-right: calc(0px - var(--ask-ai-width, 360px));
   visibility: hidden;
-  transition: transform 0.24s var(--ease), visibility 0s linear 0.24s;
+  transition: margin-right 240ms var(--ease), visibility 0s linear 240ms;
   z-index: 20;
 }
 
 #app.ask-ai-open .ask-ai-panel {
-  transform: translateX(0);
+  margin-right: 0;
   visibility: visible;
-  transition: transform 0.24s var(--ease);
+  transition: margin-right 240ms var(--ease);
+}
+
+#app.ask-ai-resizing .ask-ai-panel { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  #app .ask-ai-panel, #app.ask-ai-open .ask-ai-panel, #app #main-content { transition: none; }
+  #reload.is-loading svg { animation: none; opacity: .55; }
 }
 
 .ask-ai-resize-handle {

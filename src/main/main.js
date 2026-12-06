@@ -36,8 +36,8 @@ async function createLightSailWindow(initialUrl = 'src/renderer/components/HomeS
 
   // win.webContents.openDevTools({ mode: 'detach' })
 
-  await win.loadFile('src/renderer/index.html')
   const tabs = new TabManager(win)
+  await win.loadFile('src/renderer/index.html')
 
   win.webContents.setWindowOpenHandler((details) => {
     if (details.url && details.url !== 'about:blank') {
@@ -58,13 +58,14 @@ TabManager.createWindowFn = createLightSailWindow
 
 app.whenReady().then(async () => {
   // Grant microphone permission (voice input) and HTML fullscreen (video players like YouTube).
+  const isTeachShell = wc => wc && TabManager.forWebContents(wc)?.win.webContents === wc
   const ALLOWED_PERMISSIONS = ['media', 'microphone', 'audioCapture', 'fullscreen']
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(ALLOWED_PERMISSIONS.includes(permission))
+    callback(ALLOWED_PERMISSIONS.includes(permission) || (permission === 'display-capture' && isTeachShell(webContents)))
   })
 
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
-    return ALLOWED_PERMISSIONS.includes(permission)
+    return ALLOWED_PERMISSIONS.includes(permission) || (permission === 'display-capture' && isTeachShell(webContents))
   })
 
   Menu.setApplicationMenu(applicationMenuFunction())

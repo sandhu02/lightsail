@@ -111,7 +111,7 @@ searchForm?.addEventListener('submit', (e) => {
     if (!query) { googleSearchEl.focus(); return }
     const targetUrl = looksLikeUrl(query)
         ? (/^[a-z]+:\/\//i.test(query) ? query : `https://${query}`)
-        : `https://www.google.com/search?q=${encodeURIComponent(query)}`
+        : (window.lightSailSearch?.buildUrl(query) ?? `https://www.google.com/search?q=${encodeURIComponent(query)}`)
     openUrl(targetUrl)
     googleSearchEl.value = ''
 })
@@ -277,7 +277,7 @@ function renderTeachUI() {
 
     if (!teachHint) return
     if (recordingHere) {
-        teachHint.textContent = 'Recording — search or open a site and do your task, then press Done in the bar above. Screenshots of this tab are sent to Gemini for analysis.'
+        teachHint.textContent = 'Show your task or turn on Microphone to describe it. Gemini analyzes screenshots of the tabs you use and any audio you enable. Press Done to review.'
     } else if (teachState.state === 'recording') {
         teachHint.textContent = 'Teach Mode is recording in another tab.'
     } else if (teachState.state === 'analyzing') {

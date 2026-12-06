@@ -1,5 +1,5 @@
 /**
- * One Teach Mode recording bound to a single tab.
+ * One Teach Mode recording following the active tab of its originating window.
  * Collects raw DOM events (from the tab preload) + navigation events (from main) + frames.
  */
 
@@ -40,6 +40,18 @@ class RecordingSession {
   }
 
   start() {
+    this.onTabChanged = id => {
+      if (this.finishing || this.stopped || this.tabId === id) return
+      if (this.tabs.tabs.get(id)?.isGhost) {
+        this.onAutoStop('Teach recording finished before entering Ghost Mode.')
+        return
+      }
+      this.tabId = id
+      this._ensureAttached()
+      this._pushNavigation(this.getWebContents()?.getURL())
+      this.onChange()
+    }
+    this.tabs.on('active-tab-changed', this.onTabChanged)
     this._ensureAttached()
     this.frames.start()
     this.limitTimer = setTimeout(() => this.onAutoStop('Recording limit reached (10 minutes).'), LIMITS.MAX_RECORDING_MS)
@@ -143,6 +155,7 @@ class RecordingSession {
     clearTimeout(this.limitTimer)
     clearInterval(this._watchdog)
     this._detach()
+    this.tabs.off('active-tab-changed', this.onTabChanged)
     return this.result()
   }
 
@@ -164,6 +177,7 @@ class RecordingSession {
     clearTimeout(this.limitTimer)
     clearInterval(this._watchdog)
     this._detach()
+    this.tabs.off('active-tab-changed', this.onTabChanged)
     this.rawEvents = []
   }
 }

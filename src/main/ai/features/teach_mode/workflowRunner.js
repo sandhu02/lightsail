@@ -4,6 +4,7 @@
  */
 
 const { substituteParams } = require('./workflowSchema')
+const { MAX_STEPS } = require('../auto_nav/autoNavTypes')
 const { resolveTargetIndex } = require('./targetResolver')
 
 // Tools that move the plan forward (scroll / wait / read are "helper" moves)
@@ -52,8 +53,7 @@ function describeStep(step, i) {
 
 function buildWorkflowGoalPrompt(workflow, steps) {
   return `Perform this saved task that the user taught the browser. Follow the plan in order.
-Adapt only when the page differs from what the plan expects (e.g. a popup, cookie banner, or moved button).
-Do not perform actions that are not part of the plan. If a step would submit a payment, send a message, or delete data, do it only because it is an explicit plan step.
+For each outcome, take the browser actions needed to reach and verify it. Use fresh mail, research, notes and document contents from this run. Preserve the user's topic, recipients, formatting and destinations. If a step would submit a payment, send a message, or delete data, do it only because it is an explicit plan step.
 If the task cannot be completed (login required, CAPTCHA, missing element), call done with success=false and explain briefly.
 
 Task: ${workflow.name}
@@ -99,8 +99,8 @@ function prepareRun(workflow, providedParams) {
   return {
     steps,
     goalPrompt: buildWorkflowGoalPrompt(workflow, steps),
-    maxSteps: Math.min(60, steps.length * 2 + 5),
-    beforeStep: createHintProvider(steps, workflow.startUrl)
+    maxSteps: Math.min(300, Math.max(MAX_STEPS, steps.length * 6)),
+    beforeStep: steps.some(step => step.action === 'task') ? undefined : createHintProvider(steps, workflow.startUrl)
   }
 }
 

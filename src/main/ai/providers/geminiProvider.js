@@ -101,6 +101,7 @@ function convertMessagesToGemini(messages = []) {
             args = {}
           }
           parts.push({
+            ...(tc.thoughtSignature ? { thoughtSignature: tc.thoughtSignature } : {}),
             functionCall: {
               name: tc.function.name,
               args
@@ -142,7 +143,7 @@ function convertMessagesToGemini(messages = []) {
   return { systemInstruction, contents }
 }
 
-async function generateWithGeminiTools({ apiKey, model, messages, tools }) {
+async function generateWithGeminiTools({ apiKey, model, messages, tools, signal }) {
   if (!apiKey) throw new Error('Gemini API key is missing. Set it in Controls > AI Settings.')
 
   const selectedModel = normalizeGeminiModel(model)
@@ -166,6 +167,7 @@ async function generateWithGeminiTools({ apiKey, model, messages, tools }) {
     headers: {
       'Content-Type': 'application/json'
     },
+    signal,
     body: JSON.stringify(requestBody)
   })
 
@@ -187,6 +189,7 @@ async function generateWithGeminiTools({ apiKey, model, messages, tools }) {
     return {
       type: 'tool_call',
       toolCallId: 'call_' + Math.random().toString(36).slice(2, 10),
+      thoughtSignature: functionCallPart.thoughtSignature,
       toolName: functionCallPart.functionCall.name,
       toolArgs: functionCallPart.functionCall.args || {},
       rawResponse: data

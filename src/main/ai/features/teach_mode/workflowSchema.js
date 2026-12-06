@@ -102,7 +102,7 @@ function normalizeStep(step) {
   if (!step || typeof step !== 'object') return null
   const action = STEP_ACTIONS.includes(step.action) ? step.action : null
   if (!action) return null
-  const description = str(step.description, 240)
+  const description = str(step.description, action === 'task' ? 2000 : 240)
   if (!description) return null
 
   const out = { id: str(step.id, 64) || crypto.randomUUID(), action, description }
@@ -154,7 +154,8 @@ function validateWorkflow(raw) {
   const name = str(raw.name, 60)
   if (!name) throw new Error('Task name is required.')
 
-  const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(normalizeStep).filter(Boolean).slice(0, 60)
+  const steps = (Array.isArray(raw.steps) ? raw.steps : []).map(normalizeStep).filter(Boolean)
+  if (steps.length > 150) throw new Error('A saved task supports up to 150 plan steps. Group related actions into an outcome.')
   if (!steps.length) throw new Error('A task needs at least one step.')
 
   // Parameters: keep only referenced ones, add any referenced-but-undeclared ones

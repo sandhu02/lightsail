@@ -4,7 +4,7 @@
   "description": "",
   "main": "./src/main/main.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node scripts/workflow-smoke.js",
     "start": "electron ."
   },
   "keywords": [],
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "electron-store": "^11.0.2",
+    "fflate": "0.8.2",
     "keytar": "^7.9.0"
   }
 }

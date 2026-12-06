@@ -1,4 +1,4 @@
-const { ipcMain, BrowserWindow } = require('electron')
+const { ipcMain, BrowserWindow, session } = require('electron')
 const { AISettingsService } = require('./ai/settings/aiSettingsService')
 const { AskAiService } = require('./ai/features/ask_ai/askAiService')
 const { AutoNavService } = require('./ai/features/auto_nav/autoNavService')
@@ -6,6 +6,9 @@ const { TeachModeService } = require('./ai/features/teach_mode/teachModeService'
 const { WorkflowStore } = require('./ai/features/teach_mode/workflowStore')
 const { resolveParamValues } = require('./ai/features/teach_mode/workflowRunner')
 const { HistorySearchService } = require('./ai/features/history_search/historySearchService')
+const { pathToFileURL } = require('node:url')
+const path = require('node:path')
+const SHELL_URL = pathToFileURL(path.join(__dirname, '../renderer/index.html')).href
 const { AUTH_URL } = require('../config/url')
 
 // Helper to extract text from Gemini Interactions API or generateContent response
@@ -604,11 +607,27 @@ function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeSe
   const tabsFor = (event) => getTabs(event, defaultTabs)
   const winFor = (event) => tabsFor(event)?.win || BrowserWindow.fromWebContents(event.sender)
 
+  session.defaultSession.setDisplayMediaRequestHandler((request, grant) => {
+    const shell = teachModeService.sessionTabs?.win.webContents
+    if (process.platform === 'win32' && shell && !shell.isDestroyed() && request.frame === shell.mainFrame &&
+        shell.getURL() === SHELL_URL && request.audioRequested && request.userGesture && teachModeService.session && !teachModeService.session.finishing) {
+      // getDisplayMedia requires video. Only the shell's own frame is granted, and its video track is stopped immediately.
+      grant({ video: request.frame, audio: 'loopback' })
+    } else {
+      grant({})
+    }
+  })
+  ipcMain.on('teach:audio-ready', (event, payload) => {
+    if (event.sender === teachModeService.sessionTabs?.win.webContents && event.senderFrame === event.sender.mainFrame) {
+      teachModeService.receiveAudio(payload)
+    }
+  })
+
   // Recorder channels (any tab; validated against the recorded webContents)
   ipcMain.handle('teach:recorder-hello', (event) => teachModeService.recorderHello(event.sender.id))
   ipcMain.on('teach:event', (event, payload) => teachModeService.handleRecorderEvent(event.sender.id, payload))
 
-  ipcMain.handle('teach:get-state', internalHandler((event) => teachModeService.getState(event.sender.id, tabsFor(event))))
+  ipcMain.handle('teach:get-state', internalHandler((event) => teachModeService.getState(event.sender === tabsFor(event)?.win.webContents ? null : event.sender.id, tabsFor(event))))
 
   ipcMain.handle('teach:start', internalHandler((event) => {
     const tabs = tabsFor(event)
@@ -616,8 +635,14 @@ function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeSe
     if (!tab) throw new Error('Start Teach Mode from a tab.')
     return teachModeService.start(tabs, tab.id)
   }))
-  ipcMain.handle('teach:finish', internalHandler(() => teachModeService.finish()))
-  ipcMain.handle('teach:cancel', internalHandler(() => teachModeService.cancel()))
+  const ownerOnly = fn => internalHandler(event => {
+    if (teachModeService.session && tabsFor(event) !== teachModeService.sessionTabs) {
+      throw Error('Use the recording window to finish or cancel Teach Mode.')
+    }
+    return fn()
+  })
+  ipcMain.handle('teach:finish', ownerOnly(() => teachModeService.finish()))
+  ipcMain.handle('teach:cancel', ownerOnly(() => teachModeService.cancel()))
   ipcMain.handle('teach:upload', internalHandler((event) => teachModeService.upload(winFor(event), tabsFor(event))))
 
   ipcMain.handle('teach:get-draft', internalHandler(() => teachModeService.getDraftForRenderer()))

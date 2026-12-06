@@ -2,7 +2,7 @@
  * JSDoc typedefs and constants for autonomous navigation agent.
  */
 
-const MAX_STEPS = 30
+const MAX_STEPS = 150
 
 const AGENT_STATUS = {
   IDLE: 'idle',

@@ -73,6 +73,10 @@
   cursor: pointer;
   transition: background var(--fast), filter var(--fast);
 }
+.teach-bar-btn[aria-pressed="true"] { background: var(--c-primary); color: var(--on-pastel); }
+.teach-bar-btn:disabled { opacity: .55; }
+.teach-bar.is-notice #teach-audio-controls { display: none; }
+
 .teach-bar-btn:hover { background: var(--surface-3); }
 
 .teach-bar-btn.primary {

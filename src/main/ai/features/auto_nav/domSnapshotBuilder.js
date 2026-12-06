@@ -4,7 +4,7 @@
  * and inject visual index badges.
  */
 
-const MAX_ELEMENTS = 75
+const MAX_ELEMENTS = 110
 
 /**
  * Removes all injected autonav markers and data attributes from the page.
@@ -40,7 +40,7 @@ async function buildDOMSnapshot(webContents) {
     document.querySelectorAll('[data-autonav-marker]').forEach(el => el.remove());
     document.querySelectorAll('[data-autonav-index]').forEach(el => el.removeAttribute('data-autonav-index'));
 
-    const selector = 'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="option"], [role="textbox"], [role="searchbox"], [contenteditable], [contenteditable="true"]';
+    const selector = 'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="option"], [role="textbox"], [role="searchbox"], [role="row"], tr[tabindex], tr.zA, [role="gridcell"], [role="grid"], [role="document"], .kix-page-paginated, .waffle-grid-container, canvas, iframe, [contenteditable], [contenteditable="true"]';
     const allMatches = Array.from(document.querySelectorAll(selector));
 
     const visibleElements = [];
@@ -52,6 +52,10 @@ async function buildDOMSnapshot(webContents) {
 
       // Check visibility
       const rect = el.getBoundingClientRect();
+      if (el.matches('input[type="file"]')) {
+        visibleElements.push({ el, rect, upload: true });
+        continue;
+      }
       if (rect.width <= 0 || rect.height <= 0) {
         continue;
       }
@@ -69,6 +73,11 @@ async function buildDOMSnapshot(webContents) {
     }
 
     const totalVisible = visibleElements.length;
+    const priority = ({ el, rect, upload }) => {
+      if (upload || el.closest('[role="dialog"], [aria-modal="true"]')) return 0;
+      return rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth ? 1 : 2;
+    };
+    visibleElements.sort((a, b) => priority(a) - priority(b));
     const capped = visibleElements.slice(0, ${MAX_ELEMENTS});
     const isTruncated = totalVisible > ${MAX_ELEMENTS};
 
@@ -103,7 +112,7 @@ async function buildDOMSnapshot(webContents) {
         pointerEvents: 'none',
         userSelect: 'none'
       });
-      markerFragment.appendChild(marker);
+      if (!item.upload) markerFragment.appendChild(marker);
 
       const tag = el.tagName.toLowerCase();
       const text = (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
@@ -114,10 +123,10 @@ async function buildDOMSnapshot(webContents) {
         role: el.getAttribute('role') || '',
         text,
         placeholder: el.getAttribute('placeholder') || '',
-        value: el.value !== undefined ? String(el.value).slice(0, 60) : '',
-        href: el.getAttribute('href') || '',
+        value: el.type !== 'password' && el.type !== 'file' && el.value !== undefined ? String(el.value).slice(0, 60) : '',
+        href: (el.getAttribute('href') || '').slice(0, 500),
         type: el.getAttribute('type') || '',
-        ariaLabel: el.getAttribute('aria-label') || '',
+        ariaLabel: (el.getAttribute('aria-label') || el.title || (el.matches('.kix-page-paginated, .waffle-grid-container') ? 'Document editor surface' : '')).slice(0, 180),
         disabled: Boolean(el.disabled),
         visible: true,
         rect: {

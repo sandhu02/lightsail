@@ -4,6 +4,7 @@
  */
 
 const { clipboard } = require('electron')
+const { createDocument, attachDocument } = require('./researchDocument')
 
 /**
  * Checks if a URL is safe for navigation.
@@ -27,6 +28,8 @@ class ActionExecutor {
    */
   constructor(webContents) {
     this.webContents = webContents
+    this.notes = new Map()
+    this.document = null
     this.lastReadText = ''
     this.lastCopiedText = ''
   }
@@ -45,6 +48,31 @@ class ActionExecutor {
 
     try {
       switch (toolName) {
+        case 'save_note': {
+          const { key, text } = toolArgs
+          if (typeof key !== 'string' || !key.trim() || key.length > 100 || typeof text !== 'string' || !text.trim() || text.length > 2500) {
+            throw Error('Supply a short note name and up to 2500 characters of findings.')
+          }
+          if (!this.notes.has(key) && this.notes.size >= 24) throw Error('Consolidate an existing note to make room.')
+          this.notes.set(key, text)
+          return { success: true, message: 'Saved note: ' + key }
+        }
+        case 'create_document':
+          this.document = createDocument(toolArgs.title, toolArgs.body)
+          return { success: true, message: 'Prepared ' + this.document.name }
+        case 'attach_document':
+          if (!this.document) throw Error('Prepare the Word document first.')
+          await attachDocument(this.webContents, toolArgs.index, this.document)
+          return { success: true, message: 'Selected ' + this.document.name + '. Verify upload on the page.' }
+        case 'paste_content': {
+          if (typeof toolArgs.text === 'string' && toolArgs.text.length) clipboard.writeText(toolArgs.text)
+          else if (this.document) clipboard.write({ text: this.document.text, html: this.document.html })
+          else throw Error('Supply text or prepare a document first.')
+          this.webContents.focus()
+          this.webContents.paste()
+          return { success: true, message: 'Sent paste to the focused editor. Verify the resulting content.' }
+        }
+        case 'press_key': return this._pressKey(toolArgs.key)
         case 'click':
           return await this._executeClick(toolArgs)
         case 'type_text':
@@ -102,6 +130,10 @@ class ActionExecutor {
       const tag = el.tagName.toLowerCase();
       const text = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 50);
 
+      if (el.matches('canvas, iframe, [role="gridcell"], [role="document"], .kix-page-paginated, .waffle-grid-container')) {
+        const rect = el.getBoundingClientRect();
+        return { success: true, point: { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } };
+      }
       // Trigger focus and mouse events for high framework compatibility
       if (typeof el.focus === 'function') el.focus();
 
@@ -127,6 +159,11 @@ class ActionExecutor {
     const result = await this.webContents.executeJavaScript(script)
     if (!result.success) {
       return { success: false, message: result.error, error: result.error }
+    }
+    if (result.point) {
+      this.webContents.focus()
+      for (const type of ['mouseDown', 'mouseUp']) this.webContents.sendInputEvent({ type, ...result.point, button: 'left', clickCount: 1 })
+      return { success: true, message: 'Clicked editor surface.' }
     }
     return result
   }
@@ -175,32 +212,20 @@ class ActionExecutor {
           el.innerText = textToType;
         }
       } else {
-        el.value = textToType;
+        return { success: false, error: 'Choose an editable field or use paste_content inside the editor.' };
       }
 
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
 
-      if (shouldPressEnter) {
-        const enterOpts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
-        el.dispatchEvent(new KeyboardEvent('keydown', enterOpts));
-        el.dispatchEvent(new KeyboardEvent('keypress', enterOpts));
-        el.dispatchEvent(new KeyboardEvent('keyup', enterOpts));
-
-        if (el.form) {
-          if (typeof el.form.requestSubmit === 'function') {
-            try { el.form.requestSubmit(); } catch (e) { el.form.submit(); }
-          } else if (typeof el.form.submit === 'function') {
-            el.form.submit();
-          }
-        }
-      }
-
+      const submitForm = shouldPressEnter && isInput && el.form && !el.matches('[role="combobox"], [aria-expanded="true"]');
+      if (submitForm) el.form.requestSubmit();
       const placeholder = el.getAttribute('placeholder') || '';
       const desc = placeholder ? \`[placeholder="\${placeholder}"]\` : \`<\${tag}>\`;
 
       return {
         success: true,
+        submitted: Boolean(submitForm),
         message: \`Typed "\${textToType}" into \${desc}\${shouldPressEnter ? ' and pressed Enter' : ''}\`
       };
     })()`
@@ -209,7 +234,26 @@ class ActionExecutor {
     if (!result.success) {
       return { success: false, message: result.error, error: result.error }
     }
+    if (pressEnter && !result.submitted) await this._pressKey('Enter')
     return result
+  }
+
+  async _pressKey(key) {
+    const codes = { Enter: 13, Tab: 9, Escape: 27, Up: 38, Down: 40, Left: 37, Right: 39, Space: 32, Backspace: 8 }
+    if (!Object.hasOwn(codes, key)) throw Error('Unsupported editor key')
+    const character = key === 'Enter' ? '\r' : key === 'Space' ? ' ' : undefined
+    const domKey = ['Up', 'Down', 'Left', 'Right'].includes(key) ? 'Arrow' + key : key
+    const debug = this.webContents.debugger
+    const alreadyAttached = debug.isAttached()
+    try {
+      if (!alreadyAttached) debug.attach('1.3')
+      const event = { key: key === 'Space' ? ' ' : domKey, code: domKey, windowsVirtualKeyCode: codes[key] }
+      await debug.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text: character })
+      await debug.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
+    } finally {
+      if (!alreadyAttached && debug.isAttached()) debug.detach()
+    }
+    return { success: true, message: 'Pressed ' + key }
   }
 
   async _executeNavigate({ url }) {
@@ -226,55 +270,20 @@ class ActionExecutor {
       return { success: false, message: `Blocked unsafe URL: ${targetUrl}`, error: 'Unsafe URL scheme' }
     }
 
-    // Wait for did-finish-load or 15s timeout
-    await new Promise((resolve) => {
-      let resolved = false
-      const timeout = setTimeout(() => {
-        if (!resolved) {
-          resolved = true
-          cleanup()
-          resolve()
-        }
-      }, 15000)
-
-      const onFinish = () => {
-        if (!resolved) {
-          resolved = true
-          cleanup()
-          resolve()
-        }
-      }
-
-      const onFail = () => {
-        if (!resolved) {
-          resolved = true
-          cleanup()
-          resolve()
-        }
-      }
-
-      const cleanup = () => {
-        clearTimeout(timeout)
-        this.webContents.removeListener('did-finish-load', onFinish)
-        this.webContents.removeListener('did-fail-load', onFail)
-      }
-
-      this.webContents.once('did-finish-load', onFinish)
-      this.webContents.once('did-fail-load', onFail)
-
-      this.webContents.loadURL(targetUrl).catch(() => {
-        if (!resolved) {
-          resolved = true
-          cleanup()
-          resolve()
-        }
-      })
-    })
+    let timeout
+    try {
+      await Promise.race([
+        this.webContents.loadURL(targetUrl),
+        new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('Navigation is still pending; inspect the current page.')), 25000) })
+      ])
+    } finally {
+      clearTimeout(timeout)
+    }
 
     return {
       success: true,
-      message: `Navigated to ${targetUrl}`,
-      data: { url: targetUrl }
+      message: `Navigated to ${this.webContents.getURL()}`,
+      data: { url: this.webContents.getURL() }
     }
   }
 
@@ -329,9 +338,7 @@ class ActionExecutor {
         }
       }
 
-      if (!matched && el.options.length > 0) {
-        el.selectedIndex = 0;
-      }
+      if (!matched) return { success: false, error: 'No matching option found' };
 
       el.dispatchEvent(new Event('change', { bubbles: true }));
       el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -365,7 +372,7 @@ class ActionExecutor {
     }
   }
 
-  async _executeReadText({ index, selector, maxLength = 8000 } = {}) {
+  async _executeReadText({ index, selector, offset = 0, maxLength = 8000 } = {}) {
     const limit = Math.min(Math.max(Number(maxLength) || 8000, 100), 20000)
 
     const script = `(() => {
@@ -418,13 +425,15 @@ class ActionExecutor {
 
       // Normalize whitespace
       extracted = extracted.replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();
-      const isTruncated = extracted.length > maxLen;
-      const finalText = extracted.slice(0, maxLen);
+      const start = ${Math.max(0, Math.trunc(Number(offset)) || 0)};
+      const isTruncated = extracted.length > start + maxLen;
+      const finalText = extracted.slice(start, start + maxLen);
       const wordCount = finalText.trim() ? finalText.trim().split(/\\s+/).length : 0;
 
       return {
         success: true,
         text: finalText,
+        nextOffset: isTruncated ? start + finalText.length : null,
         length: finalText.length,
         totalLength: extracted.length,
         isTruncated,
@@ -447,6 +456,7 @@ class ActionExecutor {
       message: `Read ${result.length} characters (${result.wordCount} words) from ${result.sourceDesc}${truncationNote}: "${preview}..."`,
       data: {
         text: result.text,
+        nextOffset: result.nextOffset,
         length: result.length,
         wordCount: result.wordCount,
         source: result.sourceDesc
@@ -575,7 +585,7 @@ class ActionExecutor {
           el.value = newVal;
         }
       } else {
-        el.innerText = pasteData;
+        return { success: false, error: 'This target is not editable. Focus the editor and use paste_content.' };
       }
 
       el.dispatchEvent(new Event('input', { bubbles: true }));

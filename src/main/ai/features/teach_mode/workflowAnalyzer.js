@@ -174,11 +174,11 @@ function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) 
  * @param {Function} [opts.onRetry]
  * @returns {Promise<AnalysisResult>}
  */
-async function analyzeRecording({ actions, frames, startedAt, settings, onRetry }) {
+async function analyzeRecording({ actions, frames, audio = [], startedAt, settings, onRetry }) {
   const thumbnail = makeThumbnail(frames)
 
   // Local pre-check: do not spend an API request on an obviously empty recording
-  if (countActions(actions) < LIMITS.MIN_ACTIONS) {
+  if (!audio.length && countActions(actions) < LIMITS.MIN_ACTIONS) {
     return {
       valid: false,
       thumbnail,
@@ -190,6 +190,12 @@ async function analyzeRecording({ actions, frames, startedAt, settings, onRetry 
   for (const { frame, label } of selectFrames(actions, frames)) {
     parts.push({ text: label })
     parts.push({ inlineData: { mimeType: 'image/jpeg', data: frame.jpeg.toString('base64') } })
+  }
+
+  for (const clip of audio.sort((a, b) => a.offset - b.offset)) {
+    const source = clip.source === 'mic' ? 'Microphone narration' : 'Device audio'
+    parts.push({ text: source + ' starting ' + (clip.offset / 1000).toFixed(1) + ' seconds into the recording.' })
+    parts.push({ inlineData: { mimeType: 'audio/webm', data: clip.bytes.toString('base64') } })
   }
 
   const modelJson = await callAnalyzer({ settings, userParts: parts, onRetry })

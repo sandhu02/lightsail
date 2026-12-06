@@ -73,7 +73,6 @@ function contextMenuFunction(win, webContents, params, tabsManager, tabId) {
         label: 'Reload',
         click: () => webContents.reload()
     }))
-    ctxMenu.append(new MenuItem({ type: 'separator' }))
 
     // 4. Editing items
     if (params.isEditable) {

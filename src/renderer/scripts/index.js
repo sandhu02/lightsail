@@ -47,16 +47,27 @@ syncTitleBarColors()
 window.lightSailTheme?.onChange(syncTitleBarColors)
 window.lightSailTheme?.mountLogo(document.getElementById('omnibox-logo'))
 
+let lastLayout = ''
+const pageViewport = document.getElementById('viewport')
+
 function sendLayoutBounds() {
   if (!window.tabs?.updateLayout || !chromeEl) return
-  window.tabs.updateLayout({
+  const layout = {
     // Tabs run across the top now, so the page view spans the full width
     sidebarWidth: 0,
     // Tab strip + toolbar + the optional Teach Mode bar all live inside #chrome
     toolbarHeight: Math.round(chromeEl.getBoundingClientRect().height),
-    rightInset: appRoot.classList.contains('ask-ai-open') ? Math.round(askAiPanel.getBoundingClientRect().width) : 0
-  })
+    rightInset: Math.max(0, Math.round(appRoot.clientWidth - pageViewport.getBoundingClientRect().width))
+  }
+  const key = JSON.stringify(layout)
+  if (key === lastLayout) return
+  lastLayout = key
+  window.tabs.updateLayout(layout)
 }
+
+const viewportObserver = new ResizeObserver(sendLayoutBounds)
+viewportObserver.observe(pageViewport)
+viewportObserver.observe(chromeEl)
 
 function setAskAiWidth(width) {
   const availableWidth = appRoot.clientWidth - 320
@@ -139,7 +150,15 @@ const tabResizeObserver = window.ResizeObserver
 document.getElementById('new-tab').addEventListener('click', () => window.tabs.create())
 document.getElementById('back').addEventListener('click', () => activeTabId && window.tabs.back(activeTabId))
 document.getElementById('forward').addEventListener('click', () => activeTabId && window.tabs.forward(activeTabId))
-document.getElementById('reload').addEventListener('click', () => activeTabId && window.tabs.reload(activeTabId))
+const reloadButton = document.getElementById('reload')
+function showLoading(loading) {
+  reloadButton.classList.toggle('is-loading', loading)
+  reloadButton.setAttribute('aria-busy', String(loading))
+}
+window.tabs.on('tab:loading', ({ id, loading }) => {
+  if (id === activeTabId) showLoading(loading)
+})
+reloadButton.addEventListener('click', () => activeTabId && window.tabs.reload(activeTabId))
 // Internal pages are single-instance — main switches to an open one instead of duplicating it
 downloadBtn?.addEventListener('click', () => window.tabs.create(`${HISTORY_SCREEN_PATH}#downloads`))
 bookmarksBtn?.addEventListener('click', () => window.tabs.create(BOOKMARKS_SCREEN_PATH))
@@ -150,25 +169,30 @@ window.addEventListener('lightsail:layout-changed', () => {
 
 document.getElementById('address-bar').addEventListener('keydown', e => {
   if (e.key === 'Enter') {
-    const parsedUrl = window.tabs.addressBarSearch(e.target.value)
+    const parsedUrl = window.lightSailSearch?.resolve(e.target.value) ?? window.tabs.addressBarSearch(e.target.value)
+    if (!parsedUrl) return
     window.tabs.navigate(activeTabId, parsedUrl)
   }
 })
 
 function setAskAiOpen(isOpen) {
   appRoot.classList.toggle('ask-ai-open', isOpen)
-  askAiPanel?.setAttribute('aria-hidden', String(!isOpen))
+  askAiPanel.inert = !isOpen
+  askAiPanel.setAttribute('aria-hidden', String(!isOpen))
+  askAiBtn.setAttribute('aria-expanded', String(isOpen))
   if (isOpen) {
     setAskAiWidth(askAiPanel.getBoundingClientRect().width || DEFAULT_ASK_AI_WIDTH)
-    askAiInput?.focus()
+    askAiInput?.focus({ preventScroll: true })
   } else {
     if (window.voiceInputManager?.isListening()) {
       window.voiceInputManager.cancel()
     }
-    sendLayoutBounds()
+    askAiBtn.focus({ preventScroll: true })
   }
+  sendLayoutBounds()
 }
 
+askAiPanel.addEventListener('transitionend', sendLayoutBounds)
 askAiResizeHandle?.addEventListener('pointerdown', event => {
   if (event.button !== 0) return
   event.preventDefault()
@@ -349,7 +373,8 @@ document.getElementById('google-search')?.addEventListener('click', () => {})
 
 window.tabs.on('tab:created', ({ id }) => renderTab(id))
 window.tabs.on('tab:closed', ({ id }) => document.getElementById(`tab-${id}`)?.remove())
-window.tabs.on('tab:switched', ({ id, url, isGhost }) => {
+window.tabs.on('tab:switched', ({ id, url, isGhost, loading }) => {
+  showLoading(Boolean(loading))
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'))
   const activeEl = document.getElementById(`tab-${id}`)
   if (activeEl) {

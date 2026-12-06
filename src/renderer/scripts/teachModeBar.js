@@ -67,7 +67,7 @@
       timeEl.hidden = false
       countEl.hidden = false
       bar.querySelector('.teach-bar-sep').hidden = false
-      noticeEl.textContent = 'Do your task, then press Done'
+      if (!tick) noticeEl.textContent = 'Show or describe your task, then press Done'
       if (confirmEl.hidden) actionsEl.hidden = false
       startedAt = state.startedAt
       const n = state.actionCount || 0

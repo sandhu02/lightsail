@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LightSail</title>
   <script src="./scripts/theme.js"></script>
+  <script src="./scripts/searchEngine.js"></script>
   <link rel="stylesheet" href="./styles/theme.css">
   <link rel="stylesheet" href="./styles/main.css">
   <link rel="stylesheet" href="./styles/auto_nav.css">
@@ -72,7 +73,7 @@
           </button>
         </div>
 
-        <button id="ask-ai" title="Ask AI about this page">
+        <button id="ask-ai" aria-controls="ask-ai-panel" aria-expanded="false" title="Ask AI about this page">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 1.5 9.4 5.6 13.5 7 9.4 8.4 8 12.5 6.6 8.4 2.5 7l4.1-1.4L8 1.5Z" fill="currentColor"/>
             <path d="M13 11.2l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6.6-1.6Z" fill="currentColor"/>
@@ -92,12 +93,16 @@
         <span class="teach-bar-time" id="teach-bar-time">00:00</span>
         <span class="teach-bar-sep">·</span>
         <span class="teach-bar-count" id="teach-bar-count" aria-live="polite">0 actions</span>
-        <span class="teach-bar-notice" id="teach-bar-notice"></span>
+        <span class="teach-bar-notice" id="teach-bar-notice" role="status"></span>
         <span class="teach-bar-spacer"></span>
         <span class="teach-bar-confirm" id="teach-bar-confirm" hidden>
           Discard this recording?
           <button type="button" class="teach-bar-btn danger" id="teach-bar-confirm-yes">Discard</button>
           <button type="button" class="teach-bar-btn" id="teach-bar-confirm-no">Keep recording</button>
+        </span>
+        <span id="teach-audio-controls" class="teach-bar-actions">
+          <button type="button" class="teach-bar-btn" id="teach-mic" aria-pressed="false" title="Include microphone instructions in Gemini analysis">Microphone</button>
+          <button type="button" class="teach-bar-btn" id="teach-device" aria-pressed="false" title="Include sound playing on this device in Gemini analysis">Device audio</button>
         </span>
         <span class="teach-bar-actions" id="teach-bar-actions">
           <button type="button" class="teach-bar-btn primary" id="teach-bar-done">Done</button>
@@ -112,7 +117,7 @@
         <div id="viewport"></div>
       </div>
 
-      <aside id="ask-ai-panel" class="ask-ai-panel" aria-hidden="true">
+      <aside id="ask-ai-panel" class="ask-ai-panel" aria-hidden="true" inert>
         <div id="ask-ai-resize-handle" class="ask-ai-resize-handle" role="separator" aria-label="Resize Ask AI panel" aria-orientation="vertical" aria-valuemin="300" aria-valuemax="720" aria-valuenow="360" tabindex="0"></div>
         <div class="ask-ai-header">
           <div class="ask-ai-header-title">
@@ -164,6 +169,7 @@
   <script src="./ai/features/auto_nav/autoNavClient.js"></script>
   <script src="./scripts/voiceInput.js"></script>
   <script src="./scripts/index.js"></script>
+  <script src="./scripts/teachAudio.js"></script>
   <script src="./scripts/teachModeBar.js"></script>
 </body>
 </html>
