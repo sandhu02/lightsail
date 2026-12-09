@@ -34,6 +34,10 @@ contextBridge.exposeInMainWorld('windowChrome', {
 contextBridge.exposeInMainWorld('ai', {
   ask: (prompt, uid = '') => ipcRenderer.invoke('ai:ask', prompt, uid),
   resetAskSession: () => ipcRenderer.invoke('ai:ask:reset'),
+  // Word / Excel export of an AI answer → Downloads; open/show only accept files LightSail generated
+  saveDocument: (format, title, content) => ipcRenderer.invoke('ai:document:save', { format, title, content }),
+  openDocument: (savePath) => ipcRenderer.invoke('ai:document:open', savePath),
+  showDocument: (savePath) => ipcRenderer.invoke('ai:document:show', savePath),
   getSettings: () => ipcRenderer.invoke('ai:settings:get'),
   updateSettings: (settings) => ipcRenderer.invoke('ai:settings:update', settings),
   setApiKey: (provider, apiKey) => ipcRenderer.invoke('ai:key:set', { provider, apiKey }),

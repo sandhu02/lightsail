@@ -10,6 +10,7 @@ const { buildDOMSnapshot, snapshotToText, cleanupMarkers } = require('./domSnaps
 const { setTimeout: delay } = require('node:timers/promises')
 const { ActionExecutor, isUrlSafe } = require('./actionExecutor')
 const { generateWithTools } = require('../../core/llmGateway')
+const { saveToDownloads } = require('../documents/officeDocuments')
 
 class AgentOrchestrator {
   /**
@@ -98,6 +99,7 @@ class AgentOrchestrator {
     let stepCount = 0
     let finalSummary = ''
     let goalReached = false
+    let undeliveredDoneRejections = 0
     let runError = null
 
     const instructions = [
@@ -160,7 +162,7 @@ class AgentOrchestrator {
         const context = [
           'Step budget: ' + currentStep + '/' + maxSteps,
           'Task tabs: ' + tabList.join(', '),
-          'Prepared document: ' + (executor.document?.name || 'none'),
+          'Prepared document: ' + (executor.document?.name || 'none') + (executor.savedFiles.length ? ' (saved to Downloads: ' + executor.savedFiles.map(file => file.fileName).join(', ') + ')' : ''),
           'Working notes:\n' + (notes.join('\n') || '(empty)'),
           'Recent activity:\n' + activity.slice(-12).join('\n'),
           stepContent
@@ -189,7 +191,7 @@ class AgentOrchestrator {
               } else {
                 const openaiKey = await this.aiSettingsService.secretsStore.getApiKey('openai')
                 if (openaiKey) {
-                  const openaiModel = this.aiSettingsService.settingsStore?.getModelForProvider?.('openai') || raw.model || 'gpt-4.1-mini'
+                  const openaiModel = this.aiSettingsService.settingsStore?.getModelForProvider?.('openai') || raw.model || 'gpt-6-luna'
                   executionSettings = { provider: 'openai', model: openaiModel, apiKey: openaiKey }
                 } else {
                   throw new Error('Auto-Navigation requires Gemini or OpenAI. Please set an API key in Controls > AI Settings.')
@@ -249,6 +251,18 @@ class AgentOrchestrator {
             actionResult = { success: true, message: 'Selected task tab ' + nextTab }
           } else if (toolName === 'switch_tab' || toolName === 'open_tab') {
             actionResult = { success: false, message: 'Choose a listed task tab or an absolute HTTP(S) URL.' }
+          } else if (toolName === 'done' && toolArgs.success !== false && executor.document &&
+            !executor.documentSaved && !executor.documentDelivered && undeliveredDoneRejections < 2) {
+            // The model prepared a file but never put it anywhere: it exists only in memory.
+            undeliveredDoneRejections++
+            actionResult = {
+              success: false,
+              rejected: true,
+              message: `Not done: ${executor.document.name} was only prepared in memory and has not been delivered. ` +
+                'If the user named Google Docs, open https://docs.google.com/document/create, rename the title, click the document editor surface and call paste_content (no text) to insert it, then verify the text is visible. ' +
+                'For Word for the web or a mail/upload site, paste_content or attach_document there. ' +
+                'Only if the user just wanted a file, call save_document.'
+            }
           } else {
             actionResult = await executor.execute(toolName, toolArgs)
           }
@@ -287,7 +301,7 @@ class AgentOrchestrator {
           })
 
           activity.push(currentStep + '. ' + toolName + ': ' + resultText.slice(0, 250))
-          if (toolName === 'done') {
+          if (toolName === 'done' && !actionResult.rejected) {
             goalReached = actionResult.success
             this.status = goalReached ? AGENT_STATUS.COMPLETED : AGENT_STATUS.ERROR
             finalSummary = toolArgs.summary || resultText
@@ -296,7 +310,7 @@ class AgentOrchestrator {
           }
 
           // Allow the page time to respond to user action (load, re-render, AJAX)
-          if (!['save_note', 'create_document', 'read_text', 'wait'].includes(toolName)) {
+          if (!['save_note', 'create_document', 'create_spreadsheet', 'save_document', 'read_text', 'wait'].includes(toolName)) {
             await delay(750, undefined, { signal: this.controller.signal }).catch(() => {})
           }
         } else {
@@ -346,10 +360,25 @@ class AgentOrchestrator {
       }
     } catch (e) {}
 
+    // A prepared Word/Excel file that went nowhere (run stopped, failed or hit the step limit before
+    // save_document / paste_content / attach_document) is kept in Downloads so the work isn't lost.
+    if (executor.document && !executor.documentSaved && !executor.documentDelivered) {
+      try {
+        executor.savedFiles.push(await saveToDownloads(executor.document))
+        executor.documentSaved = true
+      } catch (err) {
+        console.error('Failed to auto-save prepared document:', err)
+      }
+    }
+
+    // Files the run saved to Downloads (shown as open/show chips in the panel)
+    const files = executor.savedFiles.map(({ fileName, savePath }) => ({ fileName, savePath }))
+
     this.onStatusChange({
       status: this.status,
       summary: finalSummary || undefined,
-      error: runError || undefined
+      error: runError || undefined,
+      files
     })
 
     return {
@@ -359,7 +388,8 @@ class AgentOrchestrator {
       finalTitle,
       goalReached,
       summary: finalSummary || undefined,
-      error: runError || undefined
+      error: runError || undefined,
+      files
     }
   }
 }

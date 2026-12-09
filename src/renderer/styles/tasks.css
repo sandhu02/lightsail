@@ -431,7 +431,35 @@ body {
   background: var(--accent-bg);
 }
 
-.step-text { flex: 1; min-width: 0; }
+.step-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+
+.step-rule,
+.step-output {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.step-output { color: var(--text-muted); }
+
+.step-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.guideline-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
 
 .param-chip {
   padding: 1px 6px;

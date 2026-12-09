@@ -4,8 +4,8 @@
  *   IDLE ─start─▶ RECORDING ─finish─▶ ANALYZING ─▶ draft (ready | invalid | error) ─save/discard─▶ IDLE
  *                     └─cancel─▶ IDLE
  *
- * Key usage: recording/upload analysis always uses the GEMINI key
- * (voice-settings Gemini key first, then the general Gemini key).
+ * Model/key usage: Controls → AI Settings → Teach Mode chooses OpenAI (default) or Gemini
+ * for recording analysis and saved-task runs. Uploaded videos always use Gemini.
  */
 
 const fs = require('fs/promises')
@@ -17,7 +17,6 @@ const { RecordingSession } = require('./recordingSession')
 const { analyzeRecording, analyzeVideo } = require('./workflowAnalyzer')
 const { TEACH_STATE, DRAFT_PHASE, LIMITS, UPLOAD_MIME_TYPES, TASKS_SCREEN_PATH } = require('./teachModeTypes')
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
 
 class TeachModeService {
   /**
@@ -40,17 +39,21 @@ class TeachModeService {
 
   // ── Settings ──────────────────────────────────────────────
 
-  async getAnalysisSettings() {
-    const secrets = this.aiSettingsService.secretsStore
-    const apiKey = (await secrets.getVoiceApiKey('gemini')) || (await secrets.getApiKey('gemini')) || ''
-    if (!apiKey) {
-      const err = new Error('Teach Mode needs a Gemini API key to analyze recordings. Add one in Controls → AI Settings.')
-      err.code = 'no_gemini_key'
+  /**
+   * Provider, model and key from Controls → AI Settings → Teach Mode.
+   * Uploaded videos always use Gemini: OpenAI models do not accept video input.
+   */
+  async getAnalysisSettings({ video = false } = {}) {
+    const settings = await this.aiSettingsService.getTeachExecutionSettings(video ? 'gemini' : undefined)
+    if (!settings.apiKey) {
+      const label = settings.provider === 'gemini' ? 'Gemini' : 'OpenAI'
+      const err = new Error(video
+        ? 'Uploaded videos are analyzed with Gemini, because OpenAI models cannot watch video. Add a Gemini API key in Controls → AI Settings.'
+        : `Teach Mode uses ${label}, but no ${label} API key is saved. Add one in Controls → AI Settings → Teach Mode.`)
+      err.code = 'no_teach_key'
       throw err
     }
-    const stored = this.aiSettingsService.settingsStore?.store?.get?.('model_gemini')
-    const model = typeof stored === 'string' && stored.startsWith('gemini-') && !stored.includes('transcribe') ? stored : DEFAULT_GEMINI_MODEL
-    return { apiKey, model }
+    return settings
   }
 
   // ── State / broadcast ─────────────────────────────────────
@@ -243,11 +246,11 @@ class TeachModeService {
     this.broadcastState()
 
     const onRetry = ({ waitMs }) => {
-      if (stillCurrent()) this._setDraft({ retryNote: `Gemini rate limit hit — retrying in ${Math.round(waitMs / 1000)}s…` })
+      if (stillCurrent()) this._setDraft({ retryNote: `Rate limit hit — retrying in ${Math.round(waitMs / 1000)}s…` })
     }
 
     try {
-      const settings = await this.getAnalysisSettings()
+      const settings = await this.getAnalysisSettings({ video: draft.source === 'upload' })
       let result
       if (draft.source === 'upload') {
         const buffer = await fs.readFile(draft.uploadPath)

@@ -85,6 +85,10 @@ button { font-family: inherit; }
   overflow-y: hidden;
   scrollbar-width: none;
   height: 100%;
+  /* The scrolling strip must not be a window drag region: on Windows drag regions
+     swallow wheel/pointer events, and Electron doesn't clip them to the scrolled area. */
+  -webkit-app-region: no-drag;
+  overscroll-behavior-x: contain;
 }
 #tabs-container::-webkit-scrollbar { display: none; }
 
@@ -203,11 +207,14 @@ button { font-family: inherit; }
 .tab .close-btn:hover { background: var(--surface-3); color: var(--text-primary); }
 .tab:not(.active):not(:hover) .close-btn { opacity: 0; }
 
-/* Narrow tabs collapse to favicon only */
+/* Narrow tabs collapse to favicon only; the active one keeps favicon left, close right */
 .tab.is-narrow { padding: 0; justify-content: center; }
 .tab.is-narrow .title,
 .tab.is-narrow:not(.active) .close-btn { display: none; }
-.tab.is-narrow.active { gap: 2px; padding: 0 4px; }
+.tab.is-narrow.active { justify-content: space-between; gap: 0; padding: 0 4px 0 10px; }
+/* Too narrow for both: the active tab shows only its close button, as Chrome does */
+.tab.is-tiny.active { justify-content: center; padding: 0; }
+.tab.is-tiny.active .tab-favicon-wrapper { display: none; }
 
 .strip-btn {
   -webkit-app-region: no-drag;
@@ -639,3 +646,72 @@ button { font-family: inherit; }
 }
 #ask-ai-send:hover:not(:disabled) { background: var(--c-brand-hover); }
 #ask-ai-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── Word / Excel export (Ask AI answers, Auto Navigate saved files) ── */
+.ai-export-bar {
+  align-self: flex-start;
+  display: flex;
+  gap: 6px;
+  margin-top: -4px;
+}
+.ai-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: background var(--fast), color var(--fast);
+}
+.ai-export-btn:hover:not(:disabled) { background: var(--surface); color: var(--text-primary); }
+.ai-export-btn:disabled { opacity: 0.55; cursor: progress; }
+
+.ai-export-files {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.ai-export-files:empty { display: none; }
+
+.generated-file {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+  overflow: hidden;
+}
+.generated-file button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background var(--fast);
+}
+.generated-file button:hover { background: var(--surface-2); }
+.generated-file-open { min-width: 0; padding: 0 10px; }
+.generated-file-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.generated-file-open svg { flex-shrink: 0; color: var(--accent); }
+.generated-file.kind-xlsx .generated-file-open svg { color: var(--success); }
+.generated-file-show {
+  flex-shrink: 0;
+  justify-content: center;
+  width: 32px;
+  border-left: 1px solid var(--border) !important;
+  color: var(--text-secondary) !important;
+}
+.generated-file-error { font-size: var(--fs-xs); color: var(--danger); }

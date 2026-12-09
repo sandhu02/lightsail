@@ -14,8 +14,11 @@ const TOOL_DEFINITIONS = [
   tool('switch_tab', 'Return to a tab listed under Task tabs.', { id: number }, ['id']),
   tool('press_key', 'Press an editor key in the focused field or grid.', { key: { type: 'string', enum: ['Enter', 'Tab', 'Escape', 'Up', 'Down', 'Left', 'Right', 'Space', 'Backspace'] } }, ['key']),
   tool('create_document', 'Prepare a Word .docx for attachment, upload or rich paste. Supply a title and complete body with # headings, paragraphs and - bullets.', { title: string, body: string }, ['title', 'body']),
-  tool('attach_document', 'Attach the prepared Word document to the current upload input or attach-file button. Verify the filename and upload completion on the page.', { index: number }, ['index']),
-  tool('paste_content', 'Native paste into the currently focused web editor. Omit text for the formatted prepared document, or supply text with tabs and newlines for a Sheets range. Click the editor or starting cell first.', { text: string }),
+  tool('create_spreadsheet', 'Prepare an Excel .xlsx workbook. Supply a title and the table as Markdown table(s) or tab-separated rows with a header row first; a "## Name" line before a table names its sheet.', { title: string, table: string }, ['title', 'table']),
+  tool('save_document', 'Save the prepared Word or Excel file to the user\'s Downloads folder. Use whenever the user asks for a file, document, report or spreadsheet without naming a website to put it on.', {}),
+  tool('attach_document', 'Attach the prepared Word or Excel file to the current upload input or attach-file button. Verify the filename and upload completion on the page.', { index: number }, ['index']),
+  tool('paste_content', 'Native paste into the currently focused web editor (Docs, Word for the web, Gmail). Omit text for the formatted prepared document. Click the editor first. For Google Sheets use write_cells instead.', { text: string }),
+  tool('write_cells', 'Write data into the open Google Sheets spreadsheet: selects the start cell through the Name Box, pastes the rows and reads the first cell back to verify. One line per row, cells separated by tabs (a Markdown table also works).', { cell: { type: 'string', description: 'Top-left cell, e.g. A1. Default A1.' }, rows: { type: 'string', description: 'Tab-separated rows, header first, e.g. "Item\\tAmount\\napple\\t10".' } }, ['rows']),
   {
     type: 'function',
     function: {

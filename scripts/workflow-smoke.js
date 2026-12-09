@@ -23,6 +23,7 @@ if (!process.versions.electron) {
 } else {
   const { app } = require('electron')
   app.setPath('userData', process.argv[2])
+  app.setPath('downloads', require('path').join(process.argv[2], 'Downloads')) // generated files stay in the temp profile
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required')
   app.whenReady().then(run).then(() => app.exit(0), err => { console.error(err); app.exit(1) })
 }
@@ -43,6 +44,14 @@ async function run() {
     res.setHeader('Content-Type', 'text/html')
     if (req.url === '/slow') await sleep(700)
     if (req.url === '/research') return res.end('<title>Source</title><article>The tender closes Friday.</article>')
+    if (req.url === '/article') {
+      return res.end('<title>Battery recycling explained</title><meta name="description" content="How recyclers recover lithium from old EV packs.">' +
+        '<nav>Home News Sports Weather</nav><article><h1>Battery recycling explained</h1>' +
+        '<p>Hydrometallurgical recycling dissolves black mass in acid and recovers up to 95 percent of the cobalt and nickel.</p>' +
+        '<p>The EU battery regulation requires 50 percent lithium recovery by 2027 and 80 percent by 2031.</p>' +
+        '<p>Pyrometallurgy smelts whole cells, which is simpler but loses most of the lithium in the slag.</p></article>')
+    }
+    if (req.url === '/members') return res.end('<title>Members</title><main><p>' + 'Private account page text. '.repeat(20) + '</p><input type="password"></main>')
     res.end('<title>Inbox</title><main>Assignment request from teacher</main>' +
       '<form onsubmit="event.preventDefault();document.querySelector(\'small\').textContent=\'Results for \'+this.q.value"><input name="q" placeholder="Search mail"></form><small></small>' +
       '<a target="_blank" href="/research">Research</a>' +
@@ -100,12 +109,25 @@ async function run() {
   console.log('PASS native panel motion and active-tab reload state')
 
   let analysisParts
+  const transcribed = []
   global.fetch = async (url, init) => {
-    assert(String(url).includes('generativelanguage.googleapis.com'))
-    analysisParts = JSON.parse(init.body).contents[0].parts
+    if (String(url) === 'https://api.openai.com/v1/audio/transcriptions') {
+      assert.equal(init.body.get('model'), 'gpt-transcribe')
+      transcribed.push(init.body.get('file').size)
+      return Response.json({ text: 'Every time, open the newest unread tender email.' })
+    }
+    assert.equal(String(url), 'https://api.openai.com/v1/responses')
+    const body = JSON.parse(init.body)
+    assert.equal(body.model, 'gpt-6-luna')
+    assert.equal(body.text.format.type, 'json_schema')
+    assert.equal(body.text.format.schema.properties.steps.type, 'array')
+    analysisParts = body.input[0].content
     const plan = { valid: true, startUrl: origin, name: 'Prepare tender report', parameters: [],
-      steps: [{ action: 'task', description: 'Find relevant mail, research the tender, then attach the report.' }] }
-    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(plan) }] } }] })
+      guidelines: ['Always use the newest unread tender email.'],
+      steps: [{ action: 'task', description: 'Find relevant mail, research the tender, then attach the report.' },
+        { action: 'click', dynamic: true, description: 'Open the newest unread tender email.', selectionRule: 'Newest unread email mentioning a tender',
+          exampleValue: 'Tender Notification - Drone Software', targetText: 'Tender Notification - Drone Software', output: 'tender topic' }] }
+    return Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(plan) }] }] })
   }
   await shell("window.fixtureTracks = []; window.fixtureTone = async () => { const ctx = new AudioContext(); await ctx.resume(); const o = ctx.createOscillator(); const dest = ctx.createMediaStreamDestination(); o.connect(dest); o.start(); fixtureTracks.push(...dest.stream.getTracks()); return dest.stream }; navigator.mediaDevices.getUserMedia = window.fixtureTone; navigator.mediaDevices.getDisplayMedia = window.fixtureTone; void 0")
   tabs.switchTab(homeId)
@@ -119,16 +141,21 @@ async function run() {
   await sleep(1250)
   if (sources.length > 1) await shell("document.querySelector('#teach-mic').click()")
   assert((await home.executeJavaScript('window.teach.finish()')).ok)
-  await until(() => analysisParts, 'audio-only Gemini request')
-  const clips = analysisParts.filter(p => p.inlineData?.mimeType === 'audio/webm')
-  assert.equal(clips.length, sources.length)
-  clips.forEach(p => assert(Buffer.from(p.inlineData.data, 'base64').length > 50))
+  await until(() => analysisParts, 'audio-only OpenAI request')
+  assert.equal(transcribed.length, sources.length)
+  transcribed.forEach(size => assert(size > 50))
+  assert.equal(analysisParts.filter(p => p.type === 'input_text' && p.text.includes('newest unread tender email')).length, sources.length)
   assert(await shell("fixtureTracks.every(track => track.readyState === 'ended')"))
   await until(async () => (await home.executeJavaScript('window.teach.getDraft()'))?.phase === 'ready', 'workflow draft')
   const draft = await home.executeJavaScript('window.teach.getDraft()')
   assert(prepareRun(draft.workflow, {}).maxSteps >= 150)
   const saved = await home.executeJavaScript('window.teach.saveDraft(' + JSON.stringify({ draftId: draft.draftId, name: draft.workflow.name }) + ')')
   assert.equal(saved.workflow.steps[0].action, 'task')
+  const picked = saved.workflow.steps[1]
+  assert(picked.dynamic && !picked.target && picked.example.includes('Drone'), JSON.stringify(picked))
+  const replay = prepareRun(saved.workflow, {}).goalPrompt
+  assert(replay.includes('Always use the newest unread tender email.') && replay.includes('Decide on this run: Newest unread email mentioning a tender'), replay)
+  assert(!replay.includes('element text:'), replay)
   console.log('PASS independent synthetic audio, final flush, narration-only analysis and saved task')
 
   // A second recording follows active tabs, then cancel must release both media and raw data.
@@ -145,11 +172,16 @@ async function run() {
   await inbox.executeJavaScript("window.keyLog = []; for (const t of ['focusin','keydown','keypress','keyup','submit']) document.addEventListener(t, e => keyLog.push([t, e.key, e.target.tagName]), true); void 0")
   let step = 0
   global.fetch = async (url, init) => {
-    assert(String(url).includes('api.openai.com'))
-    const { messages } = JSON.parse(init.body)
+    assert.equal(String(url), 'https://api.openai.com/v1/responses')
+    const { input: messages, tools, model } = JSON.parse(init.body)
+    assert(tools.every(t => t.type === 'function' && t.name && t.parameters) && model === 'gpt-6-luna')
     const observation = messages.at(-1).content
-    const prior = messages.filter(m => m.role === 'tool').at(-1)
-    if (prior) assert.equal(JSON.parse(prior.content).success, true, prior.content)
+    const prior = messages.filter(m => m.type === 'function_call_output').at(-1)
+    if (prior) {
+      assert(messages.some(m => m.type === 'function_call' && m.call_id === prior.call_id))
+      prior.content = prior.output
+      assert.equal(JSON.parse(prior.content).success, true, prior.content)
+    }
     assert(messages.length <= 12)
     const indexOf = label => Number(observation.split('\n').find(l => l.startsWith('[') && l.includes(label))?.match(/^\[(\d+)\]/)?.[1])
     step++
@@ -178,7 +210,7 @@ async function run() {
       assert(observation.includes('Sent to teacher (fixture)'))
       name = 'done'; args = { success: true, summary: 'Verified delivery in the local fixture.' }
     }
-    return Response.json({ choices: [{ message: { tool_calls: [{ id: 't' + step, function: { name, arguments: JSON.stringify(args) } }] } }] })
+    return Response.json({ output: [{ type: 'reasoning', summary: [] }, { type: 'function_call', call_id: 't' + step, name, arguments: JSON.stringify(args) }] })
   }
   const service = new AutoNavService(tabs, { getExecutionSettings: async () => ({ provider: 'openai', apiKey: 'fixture' }) }, win)
   const result = await service.start('Research the tender and attach a formatted Word file')
@@ -204,8 +236,9 @@ async function run() {
 
   let replayCalls = 0
   global.fetch = async (url, init) => {
-    assert(String(url).includes('api.openai.com'))
-    const { messages } = JSON.parse(init.body)
+    assert.equal(String(url), 'https://api.openai.com/v1/responses')
+    const { input: messages, model } = JSON.parse(init.body)
+    assert.equal(model, 'gpt-6-luna')
     assert(messages[1].content.includes(saved.workflow.steps[0].description))
     const observation = messages.at(-1).content
     const index = Number(observation.split('\n').find(l => l.startsWith('[') && l.includes('Attach report'))?.match(/^\[(\d+)\]/)?.[1])
@@ -216,7 +249,7 @@ async function run() {
     ]
     if (replayCalls === 2) assert(observation.includes('Replay.docx'))
     const [name, args] = actions[replayCalls++]
-    return Response.json({ choices: [{ message: { tool_calls: [{ id: 'replay' + replayCalls, function: { name, arguments: JSON.stringify(args) } }] } }] })
+    return Response.json({ output: [{ type: 'function_call', call_id: 'replay' + replayCalls, name, arguments: JSON.stringify(args) }] })
   }
   const launch = await home.executeJavaScript('window.workflows.run(' + JSON.stringify(saved.workflow.id) + ', {})')
   assert(launch.ok, launch.error)
@@ -227,6 +260,78 @@ async function run() {
   }, 'saved workflow replay')
   assert.equal(replayCalls, 3)
   console.log('PASS saved-task IPC replay and persisted completion')
+
+  tabs.createTab('src/renderer/components/ControlsScreen.html')
+  const controls = tabs.getActiveWebContents()
+  await until(() => !controls.isLoading(), 'controls page')
+  const page = script => controls.executeJavaScript(script, true)
+  await until(() => page("Boolean(document.querySelector('[data-section-id=ai]'))"), 'controls nav')
+  await page("document.querySelector('[data-section-id=ai]').click()")
+  await until(() => page("Boolean(document.querySelector('#teach-model-input'))"), 'teach card')
+  assert.deepEqual(await page("['ai', 'teach', 'voice'].map(p => document.querySelector('#' + p + '-model-input').tagName)"), ['SELECT', 'SELECT', 'SELECT'])
+  assert.equal(await page("document.querySelector('#teach-model-input').value"), 'gpt-6-luna')
+  await page("const s = document.querySelector('#teach-provider-select'); s.value = 'gemini'; s.dispatchEvent(new Event('change')); void 0")
+  assert.equal(await page("document.querySelector('#teach-model-input').value"), 'gemini-2.5-flash')
+  await page("document.querySelector('#teach-model-input').value = 'gemini-3.8-flash'; document.querySelector('#teach-settings-save-btn').click(); void 0")
+  await until(async () => (await page('window.aiSettings.get()')).teach.model === 'gemini-3.8-flash', 'teach settings saved')
+  await page("window.aiSettings.updateTeachSettings({ provider: 'openai' })")
+  assert.equal((await page('window.aiSettings.get()')).teach.model, 'gpt-6-luna')
+  console.log('PASS Controls model dropdowns and Teach Mode provider/model settings')
+
+  // Smart History: page text is captured from a real tab, retrieved locally and cited in the answer.
+  // The embedding model is off here (no download); retrieval uses the BM25 half of the hybrid ranking.
+  const { HistoryManager } = require('../src/main/HistoryManager')
+  const { HistoryIndex } = require('../src/main/ai/features/history_search/historyIndex')
+  const { HistorySearchService } = require('../src/main/ai/features/history_search/historySearchService')
+  const history = new HistoryManager()
+  const downloadsFixture = { getHistory: () => [] }
+  const pageIndex = new HistoryIndex({ history, downloads: downloadsFixture, embeddings: 'off' })
+  TabManager.history = history
+  TabManager.pageIndex = pageIndex
+  const statusOf = () => pageIndex.status()
+  tabs.createTab(origin + '/article')
+  tabs.createTab(origin + '/members')                  // has a password field: never stored
+  await until(async () => (await statusOf()).withContent === 1 && history.all().length === 2, 'article text captured')
+  await sleep(2600)                                   // the members page's capture window has passed
+  const indexed = await statusOf()
+  assert.equal(indexed.withContent, 1, JSON.stringify(indexed))
+  assert.equal(indexed.model, 'off')
+
+  const prompts = []
+  global.fetch = async (url, init) => {
+    assert.equal(String(url), 'https://api.openai.com/v1/chat/completions')
+    const { messages } = JSON.parse(init.body)
+    prompts.push(messages)
+    if (prompts.length === 1) {
+      assert(!messages[1].content.includes('hydrometallurgical'), 'The planner must only see the question')
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ kinds: [], keywords: ['lithium', 'battery recycling'], topic: 'lithium recovery rules', detail: 'detailed', from: null, to: null, sort: 'newest' }) } }] })
+    }
+    return Response.json({ choices: [{ message: { content: '### Rules\n- 50% lithium recovery by 2027 [1]' } }] })
+  }
+  const historySearch = new HistorySearchService({ getExecutionSettings: async () => ({ provider: 'openai', model: 'gpt-6-luna', apiKey: 'fixture' }) }, pageIndex)
+  const answer = await historySearch.search('What do the EU rules say about lithium recovery?', { history: history.all(), downloads: [] })
+  assert.equal(prompts.length, 2)
+  const answerPrompt = prompts[1][1].content
+  assert(answerPrompt.includes('80 percent by 2031') && answerPrompt.includes('[1] "Battery recycling explained"'), answerPrompt)
+  assert(!answerPrompt.includes('Private account page text'), 'Password pages are never stored')
+  assert(prompts[1][0].content.includes('### '), 'Detailed questions ask for a structured answer')
+  assert.equal(answer.detail, 'detailed')
+  assert.equal(answer.sources.length, 1)
+  assert.equal(answer.sources[0].url, origin + '/article')
+  assert.deepEqual(answer.results.map(r => r.url), [origin + '/article'])
+  assert(answer.usedAi && answer.answer.includes('[1]'))
+
+  // Removing the visit removes its page text; clearing history empties the index
+  history.remove(history.all().find(e => e.url.endsWith('/article')).id)
+  await pageIndex.syncNow()
+  assert.equal((await statusOf()).withContent, 0)
+  history.clear()
+  await pageIndex.clear(['page', 'search'])
+  assert.equal((await statusOf()).docs, 0)
+  await pageIndex.stop()
+  TabManager.history = null
+  TabManager.pageIndex = null
+  console.log('PASS Smart History page capture, local retrieval, cited detailed answer and removal')
   server.close()
   win.destroy()
 }

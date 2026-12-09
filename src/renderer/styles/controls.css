@@ -225,7 +225,8 @@ input[type='password']:focus {
   max-width: 100%;
   flex-shrink: 0;
 }
-.ai-input-group input { width: 100%; }
+.ai-input-group input,
+.ai-input-group select { width: 100%; text-overflow: ellipsis; }
 
 /* ── Theme picker (segmented) ── */
 .segmented {

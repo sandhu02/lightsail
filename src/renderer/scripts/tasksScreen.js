@@ -95,6 +95,25 @@
     return frag
   }
 
+  /** Step text plus, for steps decided on each run, the rule the AI will use. */
+  function stepBody(step, labels) {
+    return el('span', { class: 'step-text' },
+      withParamChips(step.description, labels),
+      step.dynamic ? el('span', { class: 'step-rule' },
+        el('span', { class: 'step-badge', text: 'Decided each run' }),
+        step.selectionRule ? withParamChips(step.selectionRule, labels) : null
+      ) : null,
+      step.output ? el('span', { class: 'step-output', text: `Keeps: ${step.output}` }) : null
+    )
+  }
+
+  function guidelinesSection(guidelines) {
+    if (!guidelines?.length) return null
+    return el('section', {},
+      el('h3', { class: 'section-title', text: 'Rules for every run' }),
+      el('ul', { class: 'guideline-list' }, guidelines.map(g => el('li', { text: g }))))
+  }
+
   // ── Task list ─────────────────────────────────────────────
 
   async function loadTasks() {
@@ -300,9 +319,10 @@
     stepsTitle.textContent = wf.name
     stepsBody.replaceChildren(
       el('p', { class: 'task-meta', text: `Starts at ${wf.startUrl}` }),
+      guidelinesSection(wf.guidelines),
       el('ol', { class: 'step-list' }, wf.steps.map((s, i) => el('li', { class: 'step-item' },
         el('span', { class: 'step-num', text: String(i + 1) }),
-        el('span', { class: 'step-text' }, withParamChips(s.description, labels))
+        stepBody(s, labels)
       )))
     )
     stepsOverlay.hidden = false
@@ -361,7 +381,7 @@
       draftTitle.textContent = 'Analysis failed'
       draftBody.replaceChildren(el('div', { class: 'status-block error' }, el('div', { text: draft.error || 'Something went wrong.' })))
       const actions = [el('button', { class: 'btn', onclick: () => discardDraft() }, 'Discard')]
-      if (draft.errorCode === 'no_gemini_key') {
+      if (draft.errorCode === 'no_teach_key') {
         actions.push(el('button', { class: 'btn', onclick: () => window.open('ControlsScreen.html') }, 'Open Controls'))
       }
       actions.push(el('button', { class: 'btn primary', onclick: retryDraft }, 'Retry analysis'))
@@ -402,7 +422,7 @@
       stepTitle.textContent = `Steps (${remaining.length})`
       stepList.replaceChildren(...remaining.map((s, i) => el('li', { class: 'step-item' },
         el('span', { class: 'step-num', text: String(i + 1) }),
-        el('span', { class: 'step-text' }, withParamChips(s.description, labels)),
+        stepBody(s, labels),
         remaining.length > 1 ? el('button', {
           class: 'icon-btn',
           title: 'Remove step',
@@ -424,6 +444,7 @@
         )
       ),
       paramSection,
+      guidelinesSection(wf.guidelines),
       el('section', {}, stepTitle, stepList)
     )
 

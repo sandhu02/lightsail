@@ -16,6 +16,12 @@ const answerCard = document.getElementById('answer-card')
 const answerQuestion = document.getElementById('answer-question')
 const answerText = document.getElementById('answer-text')
 const answerMeta = document.getElementById('answer-meta')
+const answerSourcesWrap = document.getElementById('answer-sources-wrap')
+const answerSources = document.getElementById('answer-sources')
+const indexBar = document.getElementById('index-bar')
+const indexDot = document.getElementById('index-dot')
+const indexState = document.getElementById('index-state')
+const captureToggle = document.getElementById('capture-toggle')
 
 const KINDS = ['all', 'sites', 'searches', 'downloads']
 const PAGE_SIZE = 150
@@ -119,10 +125,14 @@ function renderRow(record, { removable }) {
     title = record.query
     sub = `Searched on ${record.engine || sub}`
   } else if (record.kind === 'download') {
-    sub = [record.size, hostOf(record.url)].filter(Boolean).join(' · ')
+    // Files LightSail AI generated have no source URL
+    sub = [record.size, record.url ? hostOf(record.url) : 'Created by LightSail AI'].filter(Boolean).join(' · ')
   }
   main.append(el('span', 'row-title', title), el('span', 'row-sub', sub))
-  main.addEventListener('click', () => openInNewTab(record.url))
+  main.addEventListener('click', () => {
+    if (record.url) openInNewTab(record.url)
+    else if (record.savePath) window.downloads?.showFile?.(record.savePath)
+  })
 
   const time = el('span', 'row-time', formatTime(record.timestamp))
   const actions = el('span', 'row-actions')
@@ -217,6 +227,115 @@ function renderActiveDownloads() {
   activeEl.appendChild(rows)
 }
 
+// ── AI answer: a small, safe Markdown subset (headings, lists, bold, code, [n] citations) ──
+
+const INLINE_PATTERN = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[\d+(?:\s*[,–-]\s*\d+)*\](?!\()|\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))/g
+
+function appendInline(parent, text, sources) {
+  let last = 0
+  for (const match of text.matchAll(INLINE_PATTERN)) {
+    if (match.index > last) parent.append(text.slice(last, match.index))
+    const token = match[0]
+    if (token.startsWith('**')) {
+      parent.appendChild(el('strong', null, token.slice(2, -2)))
+    } else if (token.startsWith('`')) {
+      parent.appendChild(el('code', null, token.slice(1, -1)))
+    } else if (/^\[\d/.test(token)) {
+      appendCitations(parent, token, sources)
+    } else {
+      const [, label, url] = token.match(/^\[([^\]]+)\]\((.+)\)$/)
+      const link = el('a', 'answer-link', label)
+      link.href = '#'
+      link.title = url
+      link.addEventListener('click', (e) => { e.preventDefault(); openInNewTab(url) })
+      parent.appendChild(link)
+    }
+    last = match.index + token.length
+  }
+  if (last < text.length) parent.append(text.slice(last))
+}
+
+function appendCitations(parent, token, sources) {
+  const numbers = token.slice(1, -1).split(/\s*[,–-]\s*/).map(Number)
+  for (const n of numbers) {
+    const source = sources.find(s => s.n === n)
+    if (!source) { parent.append(`[${n}]`); continue }
+    const cite = el('button', 'cite', String(n))
+    cite.type = 'button'
+    cite.title = `${source.title} — ${source.url}`
+    cite.setAttribute('aria-label', `Source ${n}: ${source.title}`)
+    cite.addEventListener('click', () => openInNewTab(source.url))
+    parent.appendChild(cite)
+  }
+}
+
+function renderMarkdown(container, markdown, sources) {
+  container.textContent = ''
+  let list = null
+  let paragraph = []
+  const flush = () => {
+    if (!paragraph.length) return
+    const p = el('p')
+    appendInline(p, paragraph.join(' '), sources)
+    container.appendChild(p)
+    paragraph = []
+  }
+  for (const raw of markdown.replace(/\r/g, '').split('\n')) {
+    const line = raw.trim()
+    const heading = line.match(/^#{1,6}\s+(.+)$/)
+    const item = line.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/)
+    if (!line) { flush(); list = null; continue }
+    if (heading) {
+      flush(); list = null
+      const h = el('h3', 'answer-heading')
+      appendInline(h, heading[1].replace(/^\*\*(.+)\*\*$/, '$1'), sources)
+      container.appendChild(h)
+      continue
+    }
+    if (item) {
+      flush()
+      const tag = /^\d/.test(line) ? 'ol' : 'ul'
+      if (!list || list.tagName.toLowerCase() !== tag) {
+        list = el(tag)
+        container.appendChild(list)
+      }
+      const li = el('li')
+      appendInline(li, item[1], sources)
+      list.appendChild(li)
+      continue
+    }
+    if (list && /^\s{2,}/.test(raw) && list.lastChild) {
+      // Indented continuation of a list item
+      list.lastChild.append(' ')
+      appendInline(list.lastChild, line, sources)
+      continue
+    }
+    list = null
+    paragraph.push(line)
+  }
+  flush()
+}
+
+function renderSources(sources) {
+  answerSources.textContent = ''
+  answerSourcesWrap.hidden = !sources.length
+  for (const source of sources) {
+    const item = el('li')
+    const link = el('button', 'source-link')
+    link.type = 'button'
+    link.title = source.url
+    const icon = el('span', 'source-icon')
+    window.lightSailTheme?.mountSiteIcon(icon, { url: source.url, label: source.host || source.title, size: 16 })
+    const text = el('span', 'source-text')
+    const when = source.visitedAt ? `${dayLabel(source.visitedAt)}, ${formatTime(source.visitedAt)}` : ''
+    text.append(el('span', 'source-title', source.title), el('span', 'source-sub', [source.host || hostOf(source.url), when].filter(Boolean).join(' · ')))
+    link.append(el('span', 'source-num', String(source.n)), icon, text)
+    link.addEventListener('click', () => openInNewTab(source.url))
+    item.appendChild(link)
+    answerSources.appendChild(item)
+  }
+}
+
 function renderAnswer() {
   const smart = state.smart
   answerCard.hidden = !smart
@@ -225,14 +344,18 @@ function renderAnswer() {
   if (!smart) return
   answerQuestion.textContent = smart.question
   answerCard.classList.toggle('is-loading', Boolean(smart.loading))
+  answerCard.classList.toggle('is-detailed', smart.detail === 'detailed')
   if (smart.loading) {
     answerText.textContent = 'Looking through your history…'
     answerMeta.textContent = ''
+    renderSources([])
     return
   }
-  answerText.textContent = (smart.answer || '').replace(/\*\*(.+?)\*\*/g, '$1')
+  renderMarkdown(answerText, smart.answer || '', smart.sources || [])
+  renderSources(smart.sources || [])
   const bits = []
   if (smart.results) bits.push(`${smart.results.length} matching record${smart.results.length === 1 ? '' : 's'}`)
+  if (smart.filter?.semantic) bits.push('ranked by meaning on this device')
   if (smart.usedAi) bits.push('answered by AI from your local history')
   if (smart.notice) bits.push(smart.notice)
   if (smart.error) bits.push(smart.error)
@@ -383,6 +506,7 @@ async function runSmartSearch(question) {
       smartSubmit.disabled = false
       render()
     }
+    scheduleIndexRefresh(500)
   }
 }
 
@@ -418,7 +542,58 @@ window.lightSailHistory?.onChanged(() => {
   reloadTimer = setTimeout(async () => {
     await loadHistory()
     if (!state.smart) render()
+    scheduleIndexRefresh(1500)
   }, 300)
+})
+
+// ── Local page index status ───────────────────────────────
+
+let indexTimer = null
+
+function scheduleIndexRefresh(delay) {
+  clearTimeout(indexTimer)
+  indexTimer = setTimeout(refreshIndexStatus, delay)
+}
+
+function describeIndex(s) {
+  if (!s || !s.available) return { tone: 'off', text: 'On-device index unavailable — Smart History matches titles and keywords.' }
+  const pages = `${(s.pages || 0).toLocaleString()} page${s.pages === 1 ? '' : 's'}`
+  const withText = s.capturePageContent ? `, ${(s.withContent || 0).toLocaleString()} with saved text` : ''
+  if (s.model === 'unavailable') return { tone: 'warn', text: `Couldn’t load the on-device search model (offline?) — matching keywords in ${pages}${withText}.` }
+  if (s.model === 'loading' && !s.embedded) return { tone: 'busy', text: 'Preparing the on-device search model…' }
+  const total = (s.embedded || 0) + (s.pending || 0)
+  if (s.pending > 0 && total) {
+    return { tone: 'busy', text: `Indexing on this device · ${pages}${withText} · ${Math.floor((s.embedded / total) * 100)}%` }
+  }
+  return { tone: 'ok', text: `Searchable by meaning on this device · ${pages}${withText}` }
+}
+
+async function refreshIndexStatus() {
+  if (!window.lightSailHistory?.indexStatus) return
+  let status = null
+  try { status = await window.lightSailHistory.indexStatus() } catch (_) {}
+  indexBar.hidden = false
+  const { tone, text } = describeIndex(status)
+  indexDot.dataset.tone = tone
+  indexState.textContent = text
+  captureToggle.checked = Boolean(status?.capturePageContent)
+  captureToggle.disabled = !status?.available
+  // Keep the progress fresh while indexing; the index keeps working when this page is closed
+  if (status?.available && (status.pending > 0 || status.model === 'loading')) scheduleIndexRefresh(3000)
+}
+
+captureToggle.addEventListener('change', async () => {
+  const enabled = captureToggle.checked
+  if (!enabled && !confirm('Stop saving page text and delete the text already saved? Your history list stays as it is.')) {
+    captureToggle.checked = true
+    return
+  }
+  captureToggle.disabled = true
+  try {
+    await window.lightSailHistory.setIndexSettings({ capturePageContent: enabled })
+  } finally {
+    refreshIndexStatus()
+  }
 })
 
 if (window.electronAPI?.on) {
@@ -444,6 +619,7 @@ async function init() {
   await Promise.all([loadHistory(), loadDownloads()])
   render()
   if (state.kind !== 'downloads') smartInput.focus()
+  refreshIndexStatus()
 }
 
 init()

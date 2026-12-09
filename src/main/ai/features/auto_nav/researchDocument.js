@@ -1,39 +1,7 @@
-const { zipSync, strToU8 } = require('fflate')
+const { buildDocx } = require('../documents/officeDocuments')
 
-const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-
-function escapeXml(text) {
-  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
-function createDocument(title, body) {
-  if (typeof title !== 'string' || !title.trim() || typeof body !== 'string' || !body.trim()) {
-    throw new Error('A document needs a title and body.')
-  }
-  if (body.length > 100000 || title.length > 200) throw new Error('Document exceeds the size limit.')
-  const lines = [{ kind: 'h1', text: title.trim() }]
-  for (const line of body.split(/\r?\n/)) {
-    const heading = /^(#{1,3})\s+(.+)/.exec(line)
-    if (heading) lines.push({ kind: 'h2', text: heading[2] })
-    else if (/^[-*]\s+/.test(line)) lines.push({ kind: 'p', text: '• ' + line.slice(2) })
-    else if (line.trim()) lines.push({ kind: 'p', text: line })
-  }
-  const html = lines.map(({ kind, text }) => '<' + kind + '>' + escapeXml(text) + '</' + kind + '>').join('\n')
-  const paragraphs = lines.map(({ kind, text }) => {
-    const size = { h1: 36, h2: 28, p: 22 }[kind]
-    return '<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:rPr>' +
-      (kind === 'p' ? '' : '<w:b/>') + '<w:sz w:val="' + size + '"/></w:rPr><w:t xml:space="preserve">' +
-      escapeXml(text) + '</w:t></w:r></w:p>'
-  }).join('')
-  const bytes = zipSync({
-    '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
-    '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
-    'word/document.xml': strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + paragraphs + '<w:sectPr/></w:body></w:document>')
-  })
-  const name = title.trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) + '.docx'
-  return { name, bytes, html, text: lines.map(line => line.text).join('\n'), type: DOCX_MIME }
-}
+// Word packages are built by the shared Office document module (also used by Ask AI)
+const createDocument = buildDocx
 
 // Runs inside the target frame with a single run-generated attachment.
 function fillFileInput(file) {

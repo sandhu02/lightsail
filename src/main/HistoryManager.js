@@ -56,6 +56,13 @@ class HistoryManager {
     this.lastByTab = new Map()                         // webContents id → entry id
     this._saveTimer = null
     this._notifyTimer = null
+    this._listeners = new Set()
+  }
+
+  /** Main-process listeners (the history index); called after the debounced change ping. */
+  onChange(listener) {
+    this._listeners.add(listener)
+    return () => this._listeners.delete(listener)
   }
 
   /** Called on every main-frame navigation of a tab. */
@@ -138,7 +145,12 @@ class HistoryManager {
     else this._saveTimer = setTimeout(() => this.store.set('entries', this.entries), 1500)
 
     clearTimeout(this._notifyTimer)
-    this._notifyTimer = setTimeout(() => broadcastToInternal('history:changed', {}), 400)
+    this._notifyTimer = setTimeout(() => {
+      broadcastToInternal('history:changed', {})
+      for (const listener of this._listeners) {
+        try { listener() } catch (err) { console.warn('[history] Listener failed:', err.message) }
+      }
+    }, 400)
   }
 
   flush() {

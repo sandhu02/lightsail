@@ -1,4 +1,5 @@
-const { ipcMain, BrowserWindow, session } = require('electron')
+const { ipcMain, BrowserWindow, session, shell } = require('electron')
+const { buildDocx, buildXlsx, saveToDownloads, isGeneratedFile, setDownloadRecorder } = require('./ai/features/documents/officeDocuments')
 const { AISettingsService } = require('./ai/settings/aiSettingsService')
 const { AskAiService } = require('./ai/features/ask_ai/askAiService')
 const { AutoNavService } = require('./ai/features/auto_nav/autoNavService')
@@ -131,7 +132,7 @@ function getTabs(event, fallbackTabs) {
   return fallbackTabs || TabManager.instances.values().next().value || null
 }
 
-function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks } = {}) {
+function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks, pageIndex } = {}) {
   const aiSettingsService = new AISettingsService()
 
   // Agent / Teach Mode shared state
@@ -241,6 +242,35 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks } = {}
     askAiService.resetSession()
     return { ok: true }
   })
+
+  // Word / Excel export (Ask AI answers). Shell window only; files land in Downloads.
+  setDownloadRecorder(info => downloads?.recordGeneratedFile?.(info))
+  const isShellSender = event => {
+    try {
+      return event.sender.getURL() === SHELL_URL && event.senderFrame === event.sender.mainFrame
+    } catch (_) {
+      return false
+    }
+  }
+  ipcMain.handle('ai:document:save', async (event, { format, title, content } = {}) => {
+    if (!isShellSender(event)) throw new Error('Not allowed.')
+    const build = { docx: buildDocx, xlsx: buildXlsx }[format]
+    if (!build) throw new Error('Choose Word (docx) or Excel (xlsx).')
+    const { fileName, savePath } = await saveToDownloads(build(title, content))
+    return { fileName, savePath }
+  })
+  ipcMain.handle('ai:document:open', async (event, savePath) => {
+    if (!isShellSender(event) || !isGeneratedFile(savePath)) throw new Error('Not allowed.')
+    const error = await shell.openPath(savePath)
+    if (error) throw new Error(error)
+    return { ok: true }
+  })
+  ipcMain.handle('ai:document:show', (event, savePath) => {
+    if (!isShellSender(event) || !isGeneratedFile(savePath)) throw new Error('Not allowed.')
+    shell.showItemInFolder(savePath)
+    return { ok: true }
+  })
+
   ipcMain.handle('ai:settings:get', () => aiSettingsService.getSettingsForRenderer())
   ipcMain.handle('ai:settings:update', (_, settings) => aiSettingsService.updateSettings(settings))
   ipcMain.handle('ai:key:set', (_, { provider, apiKey }) => aiSettingsService.setApiKey(provider, apiKey))
@@ -248,6 +278,7 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks } = {}
   ipcMain.handle('ai:voice-settings:update', (_, settings) => aiSettingsService.updateVoiceSettings(settings))
   ipcMain.handle('ai:voice-key:set', (_, { provider, apiKey }) => aiSettingsService.setVoiceApiKey(provider, apiKey))
   ipcMain.handle('ai:voice-key:clear', (_, provider) => aiSettingsService.clearVoiceApiKey(provider))
+  ipcMain.handle('ai:teach-settings:update', (_, settings) => aiSettingsService.updateTeachSettings(settings))
 
   // Agent handlers
   ipcMain.handle('agent:start', async (event, { prompt }) => {
@@ -272,7 +303,7 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks } = {}
 
   // Voice transcription (independent of Auto-Navigation and Ask AI)
   // Supports:
-  // 1. OpenAI Whisper (whisper-1)
+  // 1. OpenAI (gpt-transcribe by default)
   // 2. Google Gemini (Files API + gemini-3.5-transcribe, fallback to generateContent)
   ipcMain.handle('voice:transcribe', async (_, { audioData, mimeType }) => {
     try {
@@ -301,9 +332,9 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks } = {}
         const blob = new Blob([audioBuffer], { type: cleanMime })
         const formData = new FormData()
         formData.append('file', blob, `voice_recording.${ext}`)
-        formData.append('model', model || 'whisper-1')
+        formData.append('model', model || 'gpt-transcribe')
 
-        console.log(`[voice:transcribe] Calling OpenAI Whisper API with model: ${model || 'whisper-1'}`)
+        console.log(`[voice:transcribe] Calling OpenAI transcription with model: ${model || 'gpt-transcribe'}`)
         const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
           method: 'POST',
           headers: {
@@ -490,12 +521,15 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks } = {}
   })
 
 
-  registerHistoryAndBookmarkHandlers({ defaultTabs, downloads, history, bookmarks, aiSettingsService })
+  registerHistoryAndBookmarkHandlers({ defaultTabs, downloads, history, bookmarks, aiSettingsService, pageIndex })
 
   // Download handlers
   ipcMain.handle('downloads:getHistory', () => downloads.getHistory())
   ipcMain.handle('downloads:getActive', () => downloads.getActiveDownloads())
-  ipcMain.handle('downloads:clearHistory', () => downloads.clearHistory())
+  ipcMain.handle('downloads:clearHistory', () => {
+    downloads.clearHistory()
+    pageIndex?.clear(['download'])
+  })
   ipcMain.on('downloads:showFile', (_, filePath) => downloads.showFileInFolder(filePath))
   ipcMain.on('downloads:pause', (_, downloadId) => downloads.pauseDownload(downloadId))
   ipcMain.on('downloads:resume', (_, downloadId) => downloads.resumeDownload(downloadId))
@@ -570,17 +604,33 @@ function internalHandler(fn) {
 
 // ── History + bookmarks (internal pages and the shell only) ──────────────────
 
-function registerHistoryAndBookmarkHandlers({ defaultTabs, downloads, history, bookmarks, aiSettingsService }) {
-  const historySearch = new HistorySearchService(aiSettingsService)
+function registerHistoryAndBookmarkHandlers({ defaultTabs, downloads, history, bookmarks, aiSettingsService, pageIndex }) {
+  const historySearch = new HistorySearchService(aiSettingsService, pageIndex)
 
   ipcMain.handle('history:list', internalHandler((_, opts = {}) => ({
     ok: true,
     items: history.list({ type: opts.type, limit: Number(opts.limit) || 500, before: Number(opts.before) || null })
   })))
   ipcMain.handle('history:delete', internalHandler((_, id) => history.remove(String(id))))
-  ipcMain.handle('history:clear', internalHandler(() => history.clear()))
+  ipcMain.handle('history:clear', internalHandler(async () => {
+    const result = history.clear()
+    await pageIndex?.clear(['page', 'search'])   // saved page text goes with the history
+    return result
+  }))
   ipcMain.handle('history:smart-search', internalHandler((_, query) =>
     historySearch.search(query, { history: history.all(), downloads: downloads.getHistory() })))
+  // Local page index (page text + embeddings) behind Smart History
+  ipcMain.handle('history:index-status', internalHandler(async () => ({
+    ok: true,
+    ...(pageIndex ? await pageIndex.status() : { available: false, capturePageContent: false })
+  })))
+  ipcMain.handle('history:index-settings', internalHandler(async (_, settings = {}) => {
+    if (!pageIndex) return { ok: false, error: 'The page index is not available.' }
+    if (typeof settings.capturePageContent === 'boolean') {
+      return { ok: true, ...(await pageIndex.setCapturePageContent(settings.capturePageContent)) }
+    }
+    return { ok: true, ...(await pageIndex.status()) }
+  }))
   // Kept for older callers: the Controls page used to read this
   ipcMain.handle('main:browsingHistory', internalHandler(() => history.list({ type: 'all', limit: 500 })))
 

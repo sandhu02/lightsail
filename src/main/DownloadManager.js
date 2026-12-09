@@ -128,6 +128,23 @@ class DownloadManager {
     return this.history
   }
 
+  /** Files written by LightSail AI (Word/Excel exports) — listed like completed downloads. */
+  recordGeneratedFile({ fileName, savePath, size }) {
+    const id = Date.now() + Math.random()
+    this.history.unshift({
+      id,
+      file: fileName,
+      url: '',
+      size: this.formatBytes(size || 0),
+      status: 'Completed',
+      timestamp: Date.now(),
+      savePath
+    })
+    if (this.history.length > 100) this.history = this.history.slice(0, 100)
+    this.saveHistory()
+    this._broadcast('download:finished', { id, state: 'completed', savePath })
+  }
+
   clearHistory() {
     this.history = []
     this.saveHistory()

@@ -1,12 +1,14 @@
 /**
- * Turns a recording (event log + frames) or an uploaded video into a draft workflow using Gemini.
+ * Turns a recording (event log + frames + narration) into a draft workflow with the
+ * Teach Mode provider (OpenAI or Gemini). Uploaded videos are analyzed with Gemini.
  */
 
 const crypto = require('crypto')
 const { nativeImage } = require('electron')
 const geminiFiles = require('../../core/geminiFiles')
+const { generateStructuredWithOpenAI, transcribeWithOpenAI } = require('../../providers/openaiProvider')
 const { ANALYZER_SYSTEM_PROMPT, buildLiveUserText, VIDEO_USER_TEXT, RESPONSE_SCHEMA } = require('./analyzerPrompts')
-const { actionsToPromptText, countActions } = require('./eventNormalizer')
+const { actionsToPromptText, countActions, looksLikeContentItem } = require('./eventNormalizer')
 const { validateWorkflow, PARAM_PATTERN, toParamKey } = require('./workflowSchema')
 const { LIMITS } = require('./teachModeTypes')
 
@@ -70,7 +72,55 @@ function parseJson(text) {
   return JSON.parse(cleaned)
 }
 
+/** Gemini's OpenAPI-subset schema (upper-case types) as standard JSON Schema. */
+function toJsonSchema(schema) {
+  if (Array.isArray(schema)) return schema.map(toJsonSchema)
+  if (!schema || typeof schema !== 'object') return schema
+  const out = {}
+  for (const [key, value] of Object.entries(schema)) {
+    out[key] = key === 'type' && typeof value === 'string' ? value.toLowerCase() : toJsonSchema(value)
+  }
+  return out
+}
+
+/**
+ * OpenAI path. Screenshots go in as images; narration clips are transcribed first
+ * (GPT-6 models take text and images, not audio) and placed where the clip was.
+ */
+async function callOpenAIAnalyzer({ settings, userParts, onRetry }) {
+  const content = await Promise.all(userParts.map(async part => {
+    if (part.text !== undefined) return { type: 'input_text', text: part.text }
+    const { mimeType, data } = part.inlineData || {}
+    if (/^image\//.test(mimeType || '')) {
+      return { type: 'input_image', image_url: `data:${mimeType};base64,${data}`, detail: 'high' }
+    }
+    if (/^audio\//.test(mimeType || '')) {
+      const transcript = await transcribeWithOpenAI({ apiKey: settings.apiKey, buffer: Buffer.from(data, 'base64'), mimeType })
+      return { type: 'input_text', text: `Transcript: ${transcript ? `"${transcript}"` : '(no speech detected)'}` }
+    }
+    throw new Error('This input type needs Gemini. Switch Teach Mode to Gemini in Controls → AI Settings.')
+  }))
+
+  const request = () => generateStructuredWithOpenAI({
+    apiKey: settings.apiKey,
+    model: settings.model,
+    instructions: ANALYZER_SYSTEM_PROMPT,
+    content,
+    schema: toJsonSchema(RESPONSE_SCHEMA),
+    schemaName: 'taught_workflow',
+    onRetry
+  })
+  try {
+    return parseJson(await request())
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return parseJson(await request()) // one retry on unreadable output
+  }
+}
+
 async function callAnalyzer({ settings, userParts, onRetry }) {
+  if (settings.provider === 'openai') return callOpenAIAnalyzer({ settings, userParts, onRetry })
+
   const body = {
     systemInstruction: { parts: [{ text: ANALYZER_SYSTEM_PROMPT }] },
     contents: [{ role: 'user', parts: userParts }],
@@ -122,16 +172,27 @@ function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) 
       .filter(Boolean)
     const src = [...sources].reverse().find(a => a.el)
 
-    const target = {}
-    if (raw.targetText) target.text = raw.targetText
-    if (raw.targetRole) target.role = raw.targetRole
-    if (src?.el) {
-      if (!target.text && src.el.text) target.text = src.el.text
-      if (src.el.ariaLabel) target.ariaLabel = src.el.ariaLabel
-      if (src.el.placeholder) target.placeholder = src.el.placeholder
-      if (src.el.selectors?.length) target.selectors = src.el.selectors
+    if (raw.output) step.output = raw.output
+
+    // Run-dependent items (an email, a search result, ...) are picked by rule on each run.
+    // The model decides this from the narration; a long-text list row is a safety net.
+    const dynamic = Boolean(raw.dynamic) || (step.action === 'click' && looksLikeContentItem(src?.el))
+    if (dynamic) {
+      step.dynamic = true
+      step.selectionRule = raw.selectionRule || ''
+      step.example = raw.exampleValue || src?.el?.text || ''
+    } else {
+      const target = {}
+      if (raw.targetText) target.text = raw.targetText
+      if (raw.targetRole) target.role = raw.targetRole
+      if (src?.el) {
+        if (!target.text && src.el.text) target.text = src.el.text
+        if (src.el.ariaLabel) target.ariaLabel = src.el.ariaLabel
+        if (src.el.placeholder) target.placeholder = src.el.placeholder
+        if (src.el.selectors?.length) target.selectors = src.el.selectors
+      }
+      if (Object.keys(target).length) step.target = target
     }
-    if (Object.keys(target).length) step.target = target
 
     // Sensitive inputs must never carry a literal value
     if (step.action === 'type' && sources.some(a => a.sensitive)) {
@@ -157,6 +218,7 @@ function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) 
       source,
       startUrl: /^https?:/i.test(modelJson.startUrl || '') ? modelJson.startUrl : fallbackStartUrl,
       parameters,
+      guidelines: modelJson.guidelines,
       steps
     })
     return { valid: true, workflow }

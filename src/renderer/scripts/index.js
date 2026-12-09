@@ -138,14 +138,39 @@ function setTabTitle(tabEl, title) {
   tabEl.title = title
 }
 
-// Tabs shrink as more open; below ~96px they collapse to just the favicon
+// Tabs shrink as more open; below ~96px they collapse to just the favicon.
+// Measure the border box: the classes change padding, so the content box would
+// cross the threshold again and make the strip flicker between the two layouts.
 const tabResizeObserver = window.ResizeObserver
   ? new ResizeObserver(entries => {
       for (const entry of entries) {
-        entry.target.classList.toggle('is-narrow', entry.contentRect.width < 96)
+        const width = entry.borderBoxSize?.[0]?.inlineSize ?? entry.target.offsetWidth
+        entry.target.classList.toggle('is-narrow', width < 96)
+        entry.target.classList.toggle('is-tiny', width < 56)
       }
     })
   : null
+
+// Vertical mouse wheels scroll the tab strip sideways
+tabsEl.addEventListener('wheel', event => {
+  if (tabsEl.scrollWidth <= tabsEl.clientWidth) return
+  const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (!delta) return
+  event.preventDefault()
+  tabsEl.scrollLeft += event.deltaMode === 1 ? delta * 40 : delta
+}, { passive: false })
+
+function scrollTabIntoView(tabEl) {
+  // Only the strip scrolls; scrollIntoView would also nudge #chrome / the window.
+  if (!tabEl) return
+  const strip = tabsEl.getBoundingClientRect()
+  const rect = tabEl.getBoundingClientRect()
+  if (rect.left < strip.left) {
+    tabsEl.scrollLeft -= strip.left - rect.left
+  } else if (rect.right > strip.right) {
+    tabsEl.scrollLeft += rect.right - strip.right
+  }
+}
 
 document.getElementById('new-tab').addEventListener('click', () => window.tabs.create())
 document.getElementById('back').addEventListener('click', () => activeTabId && window.tabs.back(activeTabId))
@@ -248,6 +273,7 @@ function appendAskAiMessage(role, text) {
   message.textContent = text
   askAiMessagesEl.appendChild(message)
   askAiMessagesEl.scrollTop = askAiMessagesEl.scrollHeight
+  return message
 }
 
 function setAskAiLoading(isLoading) {
@@ -351,10 +377,16 @@ askAiForm?.addEventListener('submit', async event => {
   try {
     if (autoNavMode) {
       const result = await window.autoNavClient.start(prompt)
-      window.autoNavClient.updateStatus(result.status, result.summary, result.error)
+      window.autoNavClient.updateStatus(result.status, result.summary, result.error, result.files)
     } else {
-      const response = await window.askAiClient.ask(prompt, uid)
-      appendAskAiMessage('assistant', response.answer || 'No response generated.')
+      const hint = window.lightSailFiles?.formatHint(prompt) || ''
+      const response = await window.askAiClient.ask(prompt + hint, uid)
+      const messageEl = appendAskAiMessage('assistant', response.answer || 'No response generated.')
+      // Word / Excel export under the answer (auto-saves when the prompt asked for that file)
+      if (response.answer && messageEl) {
+        window.lightSailFiles?.attachExportActions(messageEl, response.answer, prompt)
+        askAiMessagesEl.scrollTop = askAiMessagesEl.scrollHeight
+      }
     }
   } catch (error) {
     if (autoNavMode && window.autoNavClient?.updateStatus) {
@@ -384,7 +416,8 @@ window.tabs.on('tab:switched', ({ id, url, isGhost, loading }) => {
     }
   }
   activeTabId = id
-  activeEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  // Wait a frame so the new active tab has its final (non-narrow) width
+  requestAnimationFrame(() => scrollTabIntoView(activeEl))
   document.getElementById('address-bar').value = url
   setActiveUrl(url)
 })

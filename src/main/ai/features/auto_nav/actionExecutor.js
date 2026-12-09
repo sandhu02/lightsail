@@ -5,6 +5,22 @@
 
 const { clipboard } = require('electron')
 const { createDocument, attachDocument } = require('./researchDocument')
+const { buildXlsx, saveToDownloads } = require('../documents/officeDocuments')
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+/** Tab-separated rows, or a Markdown table converted to them. Returns '' when nothing usable. */
+function toTsv(rows) {
+  if (typeof rows !== 'string') return ''
+  const lines = rows.replace(/\r\n?/g, '\n').split('\n').filter(line => line.trim())
+  const isTable = lines.length && lines.every(line => line.trim().startsWith('|'))
+  const out = isTable
+    ? lines
+      .filter(line => !/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line))
+      .map(line => line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()).join('\t'))
+    : lines
+  return out.join('\n').slice(0, 50000)
+}
 
 /**
  * Checks if a URL is safe for navigation.
@@ -30,6 +46,9 @@ class ActionExecutor {
     this.webContents = webContents
     this.notes = new Map()
     this.document = null
+    this.savedFiles = []
+    this.documentSaved = false
+    this.documentDelivered = false // attached to an upload or pasted into a web editor
     this.lastReadText = ''
     this.lastCopiedText = ''
   }
@@ -59,20 +78,38 @@ class ActionExecutor {
         }
         case 'create_document':
           this.document = createDocument(toolArgs.title, toolArgs.body)
+          this.documentSaved = false
+          this.documentDelivered = false
           return { success: true, message: 'Prepared ' + this.document.name }
+        case 'create_spreadsheet':
+          this.document = buildXlsx(toolArgs.title, toolArgs.table)
+          this.documentSaved = false
+          this.documentDelivered = false
+          return { success: true, message: 'Prepared ' + this.document.name + ' (' + this.document.summary + ')' }
+        case 'save_document': {
+          if (!this.document) throw Error('Prepare a document with create_document or create_spreadsheet first.')
+          const saved = await saveToDownloads(this.document)
+          this.savedFiles.push(saved)
+          this.documentSaved = true
+          return { success: true, message: 'Saved ' + saved.fileName + ' to Downloads', savedFile: saved }
+        }
         case 'attach_document':
-          if (!this.document) throw Error('Prepare the Word document first.')
+          if (!this.document) throw Error('Prepare the document first.')
           await attachDocument(this.webContents, toolArgs.index, this.document)
+          this.documentDelivered = true
           return { success: true, message: 'Selected ' + this.document.name + '. Verify upload on the page.' }
         case 'paste_content': {
           if (typeof toolArgs.text === 'string' && toolArgs.text.length) clipboard.writeText(toolArgs.text)
-          else if (this.document) clipboard.write({ text: this.document.text, html: this.document.html })
-          else throw Error('Supply text or prepare a document first.')
+          else if (this.document) {
+            clipboard.write({ text: this.document.text, html: this.document.html })
+            this.documentDelivered = true
+          } else throw Error('Supply text or prepare a document first.')
           this.webContents.focus()
           this.webContents.paste()
           return { success: true, message: 'Sent paste to the focused editor. Verify the resulting content.' }
         }
         case 'press_key': return this._pressKey(toolArgs.key)
+        case 'write_cells': return await this._writeCells(toolArgs)
         case 'click':
           return await this._executeClick(toolArgs)
         case 'type_text':
@@ -168,10 +205,31 @@ class ActionExecutor {
     return result
   }
 
+  /**
+   * On Google Sheets, setting an input's value never reaches the cells (the grid is a canvas and
+   * Sheets ignores programmatic values), yet it looks like success. Only the file title and fields
+   * inside dialogs/menus accept typed text; everything else is redirected to write_cells.
+   */
+  async _sheetsCellGuard(index) {
+    if (!/^https:\/\/docs\.google\.com\/spreadsheets\//.test(this.webContents.getURL())) return null
+    const allowed = await this.webContents.executeJavaScript(`(() => {
+      const el = document.querySelector('[data-autonav-index="' + ${JSON.stringify(index)} + '"]');
+      if (!el) return true;
+      if (el.matches('#t-name-box, .waffle-name-box, #t-formula-bar-input, .cell-input')) return false;
+      if (el.matches('.docs-title-input, [aria-label*="rename" i], [aria-label*="title" i]') || el.closest('#docs-title-widget, .docs-title-outer')) return true;
+      returnBoolean(el.closest('[role="dialog"], [role="menu"], [role="listbox"], .docs-omnibox-input, .modal-dialog'));
+    })()`).catch(() => true)
+    if (allowed) return null
+    const error = 'This field cannot put data into spreadsheet cells. Call write_cells with cell "A1" and the data as tab-separated rows (header first).'
+    return { success: false, message: error, error }
+  }
+
   async _executeTypeText({ index, text, pressEnter = false }) {
     if (typeof index !== 'number' || isNaN(index)) {
       return { success: false, message: 'Invalid or missing element index for type_text', error: 'Missing index' }
     }
+    const blocked = await this._sheetsCellGuard(index)
+    if (blocked) return blocked
 
     const textValue = typeof text === 'string' ? text : String(text || '')
 
@@ -238,22 +296,91 @@ class ActionExecutor {
     return result
   }
 
+  /** Runs fn(send) with the DevTools protocol attached, detaching afterwards if we attached it. */
+  async _withDebugger(fn) {
+    const debug = this.webContents.debugger
+    const alreadyAttached = debug.isAttached()
+    try {
+      if (!alreadyAttached) debug.attach('1.3')
+      return await fn((method, params) => debug.sendCommand(method, params))
+    } finally {
+      if (!alreadyAttached && debug.isAttached()) debug.detach()
+    }
+  }
+
   async _pressKey(key) {
     const codes = { Enter: 13, Tab: 9, Escape: 27, Up: 38, Down: 40, Left: 37, Right: 39, Space: 32, Backspace: 8 }
     if (!Object.hasOwn(codes, key)) throw Error('Unsupported editor key')
     const character = key === 'Enter' ? '\r' : key === 'Space' ? ' ' : undefined
     const domKey = ['Up', 'Down', 'Left', 'Right'].includes(key) ? 'Arrow' + key : key
-    const debug = this.webContents.debugger
-    const alreadyAttached = debug.isAttached()
-    try {
-      if (!alreadyAttached) debug.attach('1.3')
+    await this._withDebugger(async send => {
       const event = { key: key === 'Space' ? ' ' : domKey, code: domKey, windowsVirtualKeyCode: codes[key] }
-      await debug.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text: character })
-      await debug.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
-    } finally {
-      if (!alreadyAttached && debug.isAttached()) debug.detach()
-    }
+      await send('Input.dispatchKeyEvent', { ...event, type: 'keyDown', text: character })
+      await send('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
+    })
     return { success: true, message: 'Pressed ' + key }
+  }
+
+  /** Selects a cell in Google Sheets by typing its reference into the Name Box (the grid itself is a canvas). */
+  async _selectSheetCell(cell) {
+    await this._pressKey('Escape') // leave any open cell editor / menu
+    const rect = await this.webContents.executeJavaScript(`(() => {
+      const box = document.querySelector('#t-name-box, input.waffle-name-box');
+      if (!box) return null;
+      const r = box.getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`)
+    if (!rect) throw Error('Google Sheets Name Box not found. Wait for the spreadsheet to finish loading.')
+    this.webContents.focus()
+    for (const type of ['mouseDown', 'mouseUp']) this.webContents.sendInputEvent({ type, ...rect, button: 'left', clickCount: 1 })
+    await sleep(150)
+    await this.webContents.executeJavaScript(`(() => {
+      const box = document.querySelector('#t-name-box, input.waffle-name-box');
+      box.focus(); box.select();
+    })()`)
+    await this._withDebugger(send => send('Input.insertText', { text: cell }))
+    await this._pressKey('Enter')
+    await sleep(300)
+  }
+
+  async _readSheetFormulaBar() {
+    return this.webContents.executeJavaScript(`(() => {
+      const bar = document.querySelector('#t-formula-bar-input');
+      return bar ? (bar.innerText || bar.textContent || '').trim() : null;
+    })()`)
+  }
+
+  async _writeCells({ cell, rows } = {}) {
+    if (!/^https:\/\/docs\.google\.com\/spreadsheets\//.test(this.webContents.getURL())) {
+      throw Error('write_cells works only on an open Google Sheets spreadsheet.')
+    }
+    const start = String(cell || 'A1').trim().toUpperCase()
+    if (!/^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(start)) throw Error('Give the start cell as a reference such as A1.')
+    const tsv = toTsv(rows)
+    if (!tsv) throw Error('Supply rows: one line per row, cells separated by tabs.')
+
+    await this._selectSheetCell(start)
+    clipboard.writeText(tsv)
+    this.webContents.focus()
+    this.webContents.paste()
+    await sleep(900)
+
+    const lines = tsv.split('\n')
+    const expected = lines[0].split('\t')[0].trim()
+    const size = lines.length + ' row(s) × ' + Math.max(...lines.map(l => l.split('\t').length)) + ' column(s)'
+    await this._selectSheetCell(start)
+    const actual = await this._readSheetFormulaBar()
+    if (actual === null) {
+      return { success: true, message: `Pasted ${size} at ${start}. Could not read the cell back; check the sheet visually.` }
+    }
+    if (actual !== expected) {
+      return {
+        success: false,
+        error: 'verification failed',
+        message: `Pasted ${size} at ${start}, but ${start} now contains "${actual.slice(0, 80)}" instead of "${expected.slice(0, 80)}". Retry write_cells once; if it fails again, report it.`
+      }
+    }
+    return { success: true, message: `Wrote ${size} starting at ${start}; verified ${start} = "${expected.slice(0, 80)}".` }
   }
 
   async _executeNavigate({ url }) {
@@ -518,6 +645,8 @@ class ActionExecutor {
     if (typeof index !== 'number' || isNaN(index)) {
       return { success: false, message: 'Invalid or missing element index for paste_text', error: 'Missing index' }
     }
+    const blocked = await this._sheetsCellGuard(index)
+    if (blocked) return blocked
 
     let textToPaste = typeof text === 'string' && text ? text : clipboard.readText()
     if (!textToPaste && this.lastCopiedText) {

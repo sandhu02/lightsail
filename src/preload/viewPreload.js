@@ -36,6 +36,10 @@ contextBridge.exposeInMainWorld('aiSettings', {
   clearVoiceApiKey: (provider) => {
     if (!isInternalPage()) throw new Error('AI settings are available only on internal pages.')
     return ipcRenderer.invoke('ai:voice-key:clear', provider)
+  },
+  updateTeachSettings: (settings) => {
+    if (!isInternalPage()) throw new Error('AI settings are available only on internal pages.')
+    return ipcRenderer.invoke('ai:teach-settings:update', settings)
   }
 })
 
@@ -107,6 +111,8 @@ if (isInternalPage()) {
     remove: (id) => ipcRenderer.invoke('history:delete', id),
     clear: () => ipcRenderer.invoke('history:clear'),
     smartSearch: (query) => ipcRenderer.invoke('history:smart-search', query),
+    indexStatus: () => ipcRenderer.invoke('history:index-status'),
+    setIndexSettings: (settings) => ipcRenderer.invoke('history:index-settings', settings || {}),
     onChanged: (cb) => ipcRenderer.on('history:changed', () => cb())
   })
 

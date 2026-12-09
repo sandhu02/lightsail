@@ -7,6 +7,27 @@
   gap: 8px;
   min-width: 0;
 }
+/* The title side gives way first; the badge, toggle and close button never get covered */
+.ask-ai-header-title { flex: 1 1 auto; overflow: hidden; }
+.ask-ai-header-title h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ask-ai-header-actions { flex: 0 0 auto; }
+.ask-ai-header { container-type: inline-size; container-name: ask-ai-header; }
+
+/* In Auto Navigate the toggle already names the mode, so the heading goes first */
+@container ask-ai-header (max-width: 470px) {
+  #app.auto-nav-mode .ask-ai-header-title h3 { display: none; }
+}
+/* Then the status badge shrinks to its coloured dot (label stays in its tooltip) */
+@container ask-ai-header (max-width: 330px) {
+  #app.auto-nav-mode .agent-status-badge {
+    width: 20px;
+    padding: 0;
+    justify-content: center;
+    font-size: 0;
+    letter-spacing: 0;
+  }
+  #auto-nav-toggle .seg { padding: 0 8px; }
+}
 
 /* ── Ask | Auto Navigate segmented toggle ── */
 #auto-nav-toggle {
@@ -63,6 +84,7 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 #app.auto-nav-mode .agent-status-badge { display: inline-flex; }
 
@@ -176,6 +198,8 @@
 .agent-summary.error-summary { background: var(--danger-soft); }
 .agent-summary-icon { flex-shrink: 0; }
 .agent-summary-text { flex: 1; overflow-wrap: anywhere; }
+.agent-summary:has(.agent-summary-files) { flex-wrap: wrap; }
+.agent-summary-files { flex-basis: 100%; padding-left: 26px; }
 
 /* ── Run / Stop ── */
 #app.auto-nav-mode #ask-ai-send {
@@ -185,8 +209,12 @@
 #app.auto-nav-mode #ask-ai-send:hover:not(:disabled) { filter: brightness(1.05); }
 
 #agent-stop-btn {
+  /* Shown as inline-flex by autoNavClient.js; centre the label like #ask-ai-send */
+  align-items: center;
+  justify-content: center;
   height: 32px;
   padding: 0 16px;
+  line-height: 1;
   border: none;
   border-radius: var(--r-pill);
   background: var(--danger-soft);

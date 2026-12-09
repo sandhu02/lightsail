@@ -3,6 +3,7 @@ const { contextMenuFunction } = require('./menus/contextMenu')
 const path = require('path')
 const { EventEmitter } = require('node:events')
 const { _isInternalPage } = require('../utils/_isInternalPage')
+const { PAGE_EXTRACT_SCRIPT, PAGE_CAPTURE_WORLD_ID } = require('./ai/features/history_search/pageExtract')
 
 // ERR_ABORTED (-3) just means a newer navigation (link click, redirect, back)
 // superseded this load before it finished — normal browser behaviour, not a failure.
@@ -15,6 +16,7 @@ class TabManager extends EventEmitter {
   static instances = new Map() // win.id -> TabManager
   static createWindowFn = null
   static history = null         // shared HistoryManager (set in main.js)
+  static pageIndex = null       // shared HistoryIndex: page text for Smart History (set in main.js)
 
   static forWebContents(webContents) {
     if (!webContents) return null
@@ -138,6 +140,26 @@ class TabManager extends EventEmitter {
     TabManager.history.recordVisit({ webContentsId: view.webContents.id, url })
   }
 
+  /** Read the page's description + readable text into the history index (never Ghost tabs). */
+  async _capturePageText(id, view) {
+    const index = TabManager.pageIndex
+    const tab = this.tabs.get(id)
+    if (!index || !tab || tab.view !== view || tab.isGhost || tab.isGhostPartition) return
+    const wc = view.webContents
+    if (wc.isDestroyed()) return
+    const url = wc.getURL()
+    if (_isInternalPage(url) || !index.shouldCapture(url)) return
+    try {
+      const page = await wc.executeJavaScriptInIsolatedWorld(PAGE_CAPTURE_WORLD_ID, [{ code: PAGE_EXTRACT_SCRIPT }])
+      if (!page || page.skip || wc.isDestroyed() || wc.getURL() !== url) return
+      const current = this.tabs.get(id)
+      if (!current || current.view !== view || current.isGhost || current.isGhostPartition) return
+      index.capture({ url, title: wc.getTitle(), description: page.description, text: page.text })
+    } catch (_) {
+      // Page navigated or closed mid-read
+    }
+  }
+
   _attachViewEvents(id, view) {
     const notifyLoading = loading => {
       if (this.tabs.get(id)?.view === view) this._send('tab:loading', { id, loading })
@@ -145,6 +167,18 @@ class TabManager extends EventEmitter {
     view.webContents.on('did-start-loading', () => notifyLoading(true))
     view.webContents.on('did-stop-loading', () => notifyLoading(false))
     view.webContents.on('render-process-gone', () => notifyLoading(false))
+
+    // Page text for Smart History: wait for late-rendering content, then read it once
+    let captureTimer = null
+    const scheduleCapture = delay => {
+      clearTimeout(captureTimer)
+      captureTimer = setTimeout(() => this._capturePageText(id, view), delay)
+    }
+    view.webContents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) clearTimeout(captureTimer)
+    })
+    view.webContents.on('did-finish-load', () => scheduleCapture(1500))
+    view.webContents.on('destroyed', () => clearTimeout(captureTimer))
 
     view.webContents.on('context-menu', (e, params) => {
       contextMenuFunction(this.win, view.webContents, params, this, id)
@@ -208,6 +242,7 @@ class TabManager extends EventEmitter {
         this._send('tab:url', { id, url })
       }
       this._recordHistory(id, view, url)
+      scheduleCapture(2500)
     })
 
     // HTML fullscreen (video players): the view normally sits below the toolbar, so

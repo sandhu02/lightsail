@@ -176,6 +176,9 @@ function snapshotToText(snapshot) {
   lines.push(`Page: "${snapshot.title || 'Untitled'}" | URL: ${snapshot.url || 'about:blank'}`)
   const scroll = snapshot.scrollInfo || { scrollY: 0, scrollHeight: 0, viewportHeight: 0 }
   lines.push(`Scroll: ${scroll.scrollY}/${scroll.scrollHeight} (viewport ${scroll.viewportHeight}px)`)
+  if (/^https:\/\/docs\.google\.com\/spreadsheets\//.test(snapshot.url || '')) {
+    lines.push('GOOGLE SHEETS: the cell grid is a canvas; cell values are NOT listed here. To put data in cells call write_cells (cell "A1", rows as tab-separated lines, header first). type_text only works for the file title and dialog fields; it cannot fill cells. Only write_cells\' verified result proves the data is in the sheet.')
+  }
   lines.push('')
   lines.push('Interactive elements:')
 

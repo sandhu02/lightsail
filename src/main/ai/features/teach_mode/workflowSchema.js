@@ -10,6 +10,7 @@
  * @property {string}   startUrl
  * @property {string}   siteHost
  * @property {Param[]}  parameters
+ * @property {string[]} guidelines - run-wide rules taken from the narration
  * @property {Step[]}   steps
  * @property {Stats}    stats
  * @property {number}   createdAt
@@ -28,7 +29,11 @@
  * @property {string=} url
  * @property {string=} value
  * @property {boolean=} pressEnter
- * @property {Target=} target
+ * @property {Target=} target          - recorded element (fixed controls only)
+ * @property {boolean=} dynamic        - picks a run-dependent item (email, result, ...) by rule
+ * @property {string=} selectionRule   - how to pick that item on each run
+ * @property {string=} example         - the item picked while teaching (illustration only)
+ * @property {string=} output          - what this step produces for later steps
  *
  * @typedef {Object} Target
  * @property {string=} text
@@ -115,9 +120,25 @@ function normalizeStep(step) {
     out.value = String(step.value).slice(0, 2000)
   }
   if (step.pressEnter) out.pressEnter = true
-  const target = normalizeTarget(step.target)
-  if (target) out.target = target
+  if (step.dynamic) {
+    // The recorded element was only an example: never hint it on replay
+    out.dynamic = true
+    const rule = str(step.selectionRule, 400)
+    const example = str(step.example, 200)
+    if (rule) out.selectionRule = rule
+    if (example) out.example = example
+  } else {
+    const target = normalizeTarget(step.target)
+    if (target) out.target = target
+  }
+  const output = str(step.output, 200)
+  if (output) out.output = output
   return out
+}
+
+function normalizeGuidelines(list) {
+  if (!Array.isArray(list)) return []
+  return [...new Set(list.map(g => str(g, 300)).filter(Boolean))].slice(0, 10)
 }
 
 function normalizeParam(param) {
@@ -136,7 +157,7 @@ function normalizeParam(param) {
 function referencedParamKeys(steps) {
   const keys = new Set()
   for (const step of steps) {
-    for (const field of [step.value, step.url, step.description]) {
+    for (const field of [step.value, step.url, step.description, step.selectionRule]) {
       if (!field) continue
       for (const match of String(field).matchAll(PARAM_PATTERN)) keys.add(match[1])
     }
@@ -186,6 +207,7 @@ function validateWorkflow(raw) {
     startUrl,
     siteHost: hostOf(startUrl),
     parameters,
+    guidelines: normalizeGuidelines(raw.guidelines),
     steps,
     stats: {
       runCount: Number.isFinite(stats.runCount) ? stats.runCount : 0,

@@ -48,7 +48,7 @@ class AutoNavService {
     if (openaiKey) {
       const openaiModel = this.aiSettingsService.settingsStore?.getModelForProvider?.('openai')
         || settings.model
-        || 'gpt-4.1-mini'
+        || 'gpt-6-luna'
       return {
         provider: 'openai',
         model: openaiModel,
@@ -103,19 +103,13 @@ class AutoNavService {
   }
 
   /**
-   * Settings for running saved Teach Mode tasks: OpenAI is preferred (keeps the
-   * Gemini free-tier quota for recording analysis); falls back to the normal
-   * Auto-Navigate resolution if no OpenAI key is stored.
+   * Settings for running saved Teach Mode tasks: the provider and model chosen in
+   * Controls → AI Settings → Teach Mode. Falls back to the normal Auto-Navigate
+   * resolution if that provider has no key.
    */
   async _getWorkflowRunSettings() {
-    const openaiKey = await this.aiSettingsService.secretsStore.getApiKey('openai')
-    if (openaiKey) {
-      // Use the explicitly saved OpenAI model; never fall back to the shared
-      // "model" key, which may hold a Gemini model name.
-      const stored = this.aiSettingsService.settingsStore?.store?.get?.('model_openai')
-      const model = typeof stored === 'string' && stored.trim() && !stored.startsWith('gemini') ? stored.trim() : 'gpt-4.1-mini'
-      return { provider: 'openai', model, apiKey: openaiKey }
-    }
+    const teach = await this.aiSettingsService.getTeachExecutionSettings()
+    if (teach.apiKey) return teach
     return this._getAutoNavSettings()
   }
 

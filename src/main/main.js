@@ -5,6 +5,7 @@ const TabManager = require('./TabsManager')
 const { DownloadManager } = require('./DownloadManager')
 const { HistoryManager } = require('./HistoryManager')
 const { BookmarkManager } = require('./BookmarkManager')
+const { HistoryIndex } = require('./ai/features/history_search/historyIndex')
 const { registerIpcHandlers } = require('./ipcHandlers')
 const { applicationMenuFunction } = require('./menus/applicationMenu')
 
@@ -73,9 +74,22 @@ app.whenReady().then(async () => {
   sharedDownloads = new DownloadManager(null)
   const history = new HistoryManager()
   const bookmarks = new BookmarkManager()
+  const pageIndex = new HistoryIndex({ history, downloads: sharedDownloads })
   TabManager.history = history
-  app.on('before-quit', () => history.flush())
-  registerIpcHandlers(null, sharedDownloads, { history, bookmarks })
+  TabManager.pageIndex = pageIndex
+  // The index process starts after the first window; the embedding model only loads when there's work
+  setTimeout(() => pageIndex.start(), 3000)
+
+  let indexStopped = false
+  app.on('before-quit', (event) => {
+    history.flush()
+    if (indexStopped) return
+    // Let the index write its last changes (bounded wait), then quit for real
+    indexStopped = true
+    event.preventDefault()
+    pageIndex.stop().finally(() => app.quit())
+  })
+  registerIpcHandlers(null, sharedDownloads, { history, bookmarks, pageIndex })
 
   await createLightSailWindow()
 })

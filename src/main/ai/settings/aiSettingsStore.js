@@ -1,5 +1,5 @@
 const Store = require('electron-store').default
-const { DEFAULT_AI_SETTINGS, DEFAULT_VOICE_SETTINGS, getProviderConfig, getVoiceProviderConfig } = require('./aiCatalog')
+const { DEFAULT_AI_SETTINGS, DEFAULT_VOICE_SETTINGS, getProviderConfig, getVoiceProviderConfig, getTeachProviderConfig } = require('./aiCatalog')
 
 class AISettingsStore {
   constructor() {
@@ -69,6 +69,31 @@ class AISettingsStore {
     this.store.set(`voice_model_${provider}`, model)
 
     return { provider, model }
+  }
+
+  getTeachSettings() {
+    const provider = getTeachProviderConfig(this.store.get('teach_provider')).id
+    const stored = String(this.store.get(`teach_model_${provider}`) || '').trim()
+    return { provider, model: stored || getTeachProviderConfig(provider).defaultModel }
+  }
+
+  updateTeachSettings(partialSettings = {}) {
+    const current = this.getTeachSettings()
+    const provider = getTeachProviderConfig(partialSettings.provider ?? current.provider).id
+    const rawModel = partialSettings.model !== undefined
+      ? partialSettings.model
+      : (provider === current.provider ? current.model : this.store.get(`teach_model_${provider}`))
+    const model = String(rawModel || '').trim() || getTeachProviderConfig(provider).defaultModel
+
+    this.store.set('teach_provider', provider)
+    this.store.set(`teach_model_${provider}`, model)
+    return { provider, model }
+  }
+
+  /** Model remembered for a Teach provider even when another provider is selected. */
+  getTeachModelFor(provider) {
+    const id = getTeachProviderConfig(provider).id
+    return String(this.store.get(`teach_model_${id}`) || '').trim() || getTeachProviderConfig(id).defaultModel
   }
 
   _normalizeProvider(provider) {

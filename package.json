@@ -15,6 +15,7 @@
     "electron": "^41.2.1"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "electron-store": "^11.0.2",
     "fflate": "0.8.2",
     "keytar": "^7.9.0"

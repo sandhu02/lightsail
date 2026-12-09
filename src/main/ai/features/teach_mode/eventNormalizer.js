@@ -123,6 +123,16 @@ function normalizeEvents(rawEvents) {
   })
 }
 
+const CONTENT_ROLES = new Set(['row', 'listitem', 'article', 'option', 'gridcell', 'treeitem'])
+const CONTENT_TAGS = new Set(['tr', 'li', 'article'])
+
+/** A clicked list row with long text (a mail, a result, a product) is content, not a control. */
+function looksLikeContentItem(el) {
+  if (!el) return false
+  const listLike = CONTENT_ROLES.has(String(el.role || '').toLowerCase()) || CONTENT_TAGS.has(String(el.tag || '').toLowerCase())
+  return listLike && String(el.text || '').length >= 30
+}
+
 /** Number of meaningful (non-scroll) actions. */
 function countActions(actions) {
   return actions.filter(a => a.type !== 'scroll').length
@@ -144,6 +154,7 @@ function actionsToPromptText(actions, startedAt) {
       parts.push(`on ${d.join(' ')}`)
     }
     if (a.type === 'type') parts.push(a.sensitive ? 'value=<SENSITIVE, hidden>' : `value="${a.value}"`)
+    if (a.type === 'click' && looksLikeContentItem(a.el)) parts.push('[list item: likely an example of run-dependent content]')
     if (a.pressEnter) parts.push('then pressed Enter')
     if (a.type === 'select') parts.push(`option="${a.value}"`)
     if (a.type === 'key') parts.push(`key=${a.key}`)
@@ -154,4 +165,4 @@ function actionsToPromptText(actions, startedAt) {
   }).join('\n')
 }
 
-module.exports = { normalizeEvents, countActions, actionsToPromptText }
+module.exports = { normalizeEvents, countActions, actionsToPromptText, looksLikeContentItem }

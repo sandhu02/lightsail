@@ -20,7 +20,7 @@
       .replace(/"/g, '&quot;')
   }
 
-  function updateStatus(status, summary, error) {
+  function updateStatus(status, summary, error, files) {
     const normalizedStatus = (status || 'idle').toLowerCase()
     if (statusBadge) {
       const labels = {
@@ -32,6 +32,8 @@
       }
       statusBadge.className = `agent-status-badge status-${normalizedStatus}`
       statusBadge.textContent = labels[normalizedStatus] || 'Idle'
+      // Narrow panels show the badge as a dot only; keep the label reachable
+      statusBadge.title = `Status: ${statusBadge.textContent}`
     }
 
     isAgentRunning = normalizedStatus === 'running'
@@ -40,11 +42,11 @@
     if (modeButton) modeButton.disabled = isAgentRunning
 
     if (summary || error || (normalizedStatus !== 'running' && normalizedStatus !== 'idle')) {
-      showSummary(summary, error, normalizedStatus)
+      showSummary(summary, error, normalizedStatus, files)
     }
   }
 
-  function showSummary(summaryText, errorText, status) {
+  function showSummary(summaryText, errorText, status, files = []) {
     if (!messages) return
 
     messages.querySelector('.agent-summary')?.remove()
@@ -61,6 +63,12 @@
     content.className = 'agent-summary-text'
     content.textContent = text
     summary.append(icon, content)
+    if (Array.isArray(files) && files.length && window.lightSailFiles) {
+      const list = document.createElement('div')
+      list.className = 'ai-export-files agent-summary-files'
+      for (const file of files) list.appendChild(window.lightSailFiles.renderChip(file))
+      summary.appendChild(list)
+    }
     messages.appendChild(summary)
     messages.scrollTop = messages.scrollHeight
   }
@@ -104,8 +112,11 @@
         open_tab: 'Opening task tab…',
         switch_tab: 'Switching task tab…',
         create_document: 'Formatting Word document…',
-        attach_document: 'Attaching Word document…',
+        create_spreadsheet: 'Building Excel workbook…',
+        save_document: 'Saving file to Downloads…',
+        attach_document: 'Attaching document…',
         paste_content: 'Pasting into the editor…',
+        write_cells: 'Writing cells' + (args.cell ? ' from ' + args.cell : '') + '…',
         press_key: 'Pressing ' + args.key + '…',
         done: args.summary || 'Task completed.'
       }
@@ -159,7 +170,7 @@
 
   if (window.agent?.onStatus) {
     window.agent.onStatus((data) => {
-      updateStatus(data.status, data.summary, data.error)
+      updateStatus(data.status, data.summary, data.error, data.files)
     })
   }
 

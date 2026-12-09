@@ -1,353 +1,206 @@
 import {
   getDefaultModel,
-  getModelOptions,
   hasSavedKey,
-  getDefaultVoiceModel,
-  getVoiceModelOptions,
-  hasSavedVoiceKey
+  modelControlHtml,
+  modelForProvider
 } from './aiConfig.js'
 
-function setStatus(state, message, tone = 'info') {
-  state.ai.statusMessage = message
-  state.ai.statusTone = tone
+/**
+ * The three AI cards (Auto-Navigation, Teach Mode, Voice) share one binder.
+ * Each card config names its DOM ids, its state slice and the bridge calls it uses.
+ */
+const CARDS = {
+  ai: {
+    slice: 'ai',
+    prefix: 'ai',
+    saveLabel: 'Save',
+    update: settings => window.aiSettings.update(settings),
+    setKey: (provider, key) => window.aiSettings.setApiKey(provider, key),
+    clearKey: provider => window.aiSettings.clearApiKey(provider),
+    messages: {
+      savedWithKey: 'Provider, model, and API key saved.',
+      saved: 'Provider and model saved.',
+      cleared: 'Saved API key removed for this provider.',
+      failed: 'Unable to save AI settings.'
+    }
+  },
+  teach: {
+    slice: 'teach',
+    prefix: 'teach',
+    saveLabel: 'Save Teach Mode',
+    update: settings => window.aiSettings.updateTeachSettings(settings),
+    // Teach Mode shares the provider keys with the Auto-Navigation card
+    setKey: (provider, key) => window.aiSettings.setApiKey(provider, key),
+    clearKey: null,
+    messages: {
+      savedWithKey: 'Teach Mode provider, model, and API key saved.',
+      saved: 'Teach Mode provider and model saved.',
+      failed: 'Unable to save Teach Mode settings.'
+    }
+  },
+  voice: {
+    slice: 'voice',
+    prefix: 'voice',
+    saveLabel: 'Save Voice',
+    update: settings => window.aiSettings.updateVoiceSettings(settings),
+    setKey: (provider, key) => window.aiSettings.setVoiceApiKey(provider, key),
+    clearKey: provider => window.aiSettings.clearVoiceApiKey(provider),
+    messages: {
+      savedWithKey: 'Voice provider, model, and API key saved.',
+      saved: 'Voice provider and model saved.',
+      cleared: 'Saved API key removed for this voice provider.',
+      failed: 'Unable to save voice settings.'
+    }
+  }
 }
 
-function setVoiceStatus(state, message, tone = 'info') {
-  state.voice = state.voice || {}
-  state.voice.statusMessage = message
-  state.voice.statusTone = tone
+const byId = id => document.getElementById(id)
+
+function sliceOf(state, card) {
+  state[card.slice] = state[card.slice] || {}
+  return state[card.slice]
 }
 
-function syncModelSuggestions(state) {
-  const datalist = document.getElementById('ai-model-suggestions')
-  if (!datalist) return
-
-  const models = getModelOptions(state.ai, state.ai.provider)
-  datalist.innerHTML = models.map(model => `<option value="${model}"></option>`).join('')
+function setStatus(state, card, message, tone = 'info') {
+  const slice = sliceOf(state, card)
+  slice.statusMessage = message
+  slice.statusTone = tone
+  const statusEl = byId(`${card.prefix}-settings-status`)
+  if (!statusEl) return
+  statusEl.hidden = !message
+  statusEl.textContent = message || ''
+  statusEl.dataset.tone = tone
 }
 
-function syncVoiceModelSuggestions(state) {
-  const datalist = document.getElementById('voice-model-suggestions')
-  if (!datalist) return
-
-  const models = getVoiceModelOptions(state.voice, state.voice?.provider)
-  datalist.innerHTML = models.map(model => `<option value="${model}"></option>`).join('')
-}
-
-function updateKeyStatusChip(state) {
-  const chip = document.getElementById('ai-key-status-chip')
+function updateKeyStatusChip(state, card) {
+  const chip = byId(`${card.prefix}-key-status-chip`)
   if (!chip) return
-
-  const isConfigured = hasSavedKey(state.ai, state.ai.provider)
+  const slice = sliceOf(state, card)
+  const isConfigured = hasSavedKey(slice, slice.provider)
   chip.textContent = isConfigured ? 'Configured' : 'Not set'
   chip.dataset.status = isConfigured ? 'configured' : 'missing'
 }
 
-function updateVoiceKeyStatusChip(state) {
-  const chip = document.getElementById('voice-key-status-chip')
-  if (!chip) return
-
-  const isConfigured = hasSavedVoiceKey(state.voice, state.voice?.provider)
-  chip.textContent = isConfigured ? 'Configured' : 'Not set'
-  chip.dataset.status = isConfigured ? 'configured' : 'missing'
-}
-
-function syncProviderUi(state) {
-  const modelInput = document.getElementById('ai-model-input')
-  if (modelInput && !modelInput.value.trim()) {
-    modelInput.value = getDefaultModel(state.ai, state.ai.provider)
-  }
-
-  syncModelSuggestions(state)
-  updateKeyStatusChip(state)
-}
-
-function syncVoiceProviderUi(state) {
-  const modelInput = document.getElementById('voice-model-input')
-  if (modelInput && !modelInput.value.trim()) {
-    modelInput.value = getDefaultVoiceModel(state.voice, state.voice?.provider)
-  }
-
-  syncVoiceModelSuggestions(state)
-  updateVoiceKeyStatusChip(state)
-}
-
-function setSavingState(state, isSaving) {
-  state.ai.isSaving = isSaving
-
-  const saveBtn = document.getElementById('ai-settings-save-btn')
-  const clearKeyBtn = document.getElementById('ai-settings-clear-key-btn')
-
+function setSavingState(state, card, isSaving) {
+  const slice = sliceOf(state, card)
+  slice.isSaving = isSaving
+  const saveBtn = byId(`${card.prefix}-settings-save-btn`)
+  const clearKeyBtn = byId(`${card.prefix}-settings-clear-key-btn`)
   if (saveBtn) {
     saveBtn.disabled = isSaving
-    saveBtn.textContent = isSaving ? 'Saving...' : 'Save'
+    saveBtn.textContent = isSaving ? 'Saving...' : card.saveLabel
   }
-
-  if (clearKeyBtn) {
-    clearKeyBtn.disabled = isSaving || !hasSavedKey(state.ai, state.ai.provider)
-  }
+  if (clearKeyBtn) clearKeyBtn.disabled = isSaving || !hasSavedKey(slice, slice.provider)
 }
 
-function setVoiceSavingState(state, isSaving) {
-  state.voice = state.voice || {}
-  state.voice.isSaving = isSaving
-
-  const saveBtn = document.getElementById('voice-settings-save-btn')
-  const clearKeyBtn = document.getElementById('voice-settings-clear-key-btn')
-
-  if (saveBtn) {
-    saveBtn.disabled = isSaving
-    saveBtn.textContent = isSaving ? 'Saving...' : 'Save Voice'
-  }
-
-  if (clearKeyBtn) {
-    clearKeyBtn.disabled = isSaving || !hasSavedVoiceKey(state.voice, state.voice?.provider)
-  }
+function renderModelControl(state, card, model) {
+  const container = byId(`${card.prefix}-model-control`)
+  const slice = sliceOf(state, card)
+  if (container) container.innerHTML = modelControlHtml(`${card.prefix}-model-input`, slice, slice.provider, model)
 }
 
-function renderStatusBanner(state) {
-  const statusEl = document.getElementById('ai-settings-status')
-  if (!statusEl) return
-
-  if (!state.ai.statusMessage) {
-    statusEl.hidden = true
-    statusEl.textContent = ''
-    statusEl.dataset.tone = 'info'
-    return
-  }
-
-  statusEl.hidden = false
-  statusEl.textContent = state.ai.statusMessage
-  statusEl.dataset.tone = state.ai.statusTone || 'info'
-}
-
-function renderVoiceStatusBanner(state) {
-  const statusEl = document.getElementById('voice-settings-status')
-  if (!statusEl) return
-
-  if (!state.voice?.statusMessage) {
-    statusEl.hidden = true
-    statusEl.textContent = ''
-    statusEl.dataset.tone = 'info'
-    return
-  }
-
-  statusEl.hidden = false
-  statusEl.textContent = state.voice.statusMessage
-  statusEl.dataset.tone = state.voice.statusTone || 'info'
+function applySlice(target, source, fallbackProvider) {
+  if (!source) return
+  target.provider = source.provider || target.provider || fallbackProvider
+  target.model = source.model || target.model
+  target.providers = Array.isArray(source.providers) ? source.providers : (target.providers || [])
+  target.keyStatus = source.keyStatus || {}
+  // What is stored in settings, as opposed to what the dropdowns currently show
+  target.savedProvider = target.provider
+  target.savedModel = target.model
 }
 
 function applyRendererSnapshot(state, snapshot) {
-  state.ai.provider = snapshot.provider || state.ai.provider
-  state.ai.model = snapshot.model || state.ai.model
-  state.ai.providers = Array.isArray(snapshot.providers) ? snapshot.providers : state.ai.providers
-  state.ai.keyStatus = snapshot.keyStatus || {}
-
-  if (snapshot.voice) {
-    state.voice = state.voice || {}
-    state.voice.provider = snapshot.voice.provider || state.voice.provider || 'gemini'
-    state.voice.model = snapshot.voice.model || state.voice.model || 'gemini-3.5-transcribe'
-    state.voice.providers = Array.isArray(snapshot.voice.providers) ? snapshot.voice.providers : (state.voice.providers || [])
-    state.voice.keyStatus = snapshot.voice.keyStatus || {}
-  }
+  state.ai = state.ai || {}
+  applySlice(state.ai, snapshot, 'gemini')
+  state.voice = state.voice || {}
+  applySlice(state.voice, snapshot.voice, 'gemini')
+  state.teach = state.teach || {}
+  applySlice(state.teach, snapshot.teach, 'openai')
 }
 
-async function saveAiSettings(state) {
-  const providerSelect = document.getElementById('ai-provider-select')
-  const modelInput = document.getElementById('ai-model-input')
-  const apiKeyInput = document.getElementById('ai-api-key-input')
+async function saveCard(state, card) {
+  const providerSelect = byId(`${card.prefix}-provider-select`)
+  const modelInput = byId(`${card.prefix}-model-input`)
+  const apiKeyInput = byId(`${card.prefix}-api-key-input`)
   if (!providerSelect || !modelInput || !apiKeyInput) return
 
+  const slice = sliceOf(state, card)
   const provider = providerSelect.value
-  const model = modelInput.value.trim() || getDefaultModel(state.ai, provider)
+  const model = String(modelInput.value || '').trim() || getDefaultModel(slice, provider)
   const apiKey = apiKeyInput.value.trim()
 
-  setSavingState(state, true)
-  setStatus(state, '')
-  renderStatusBanner(state)
-
+  setSavingState(state, card, true)
+  setStatus(state, card, '')
   try {
-    const settingsSnapshot = await window.aiSettings.update({ provider, model })
-    applyRendererSnapshot(state, settingsSnapshot)
-
+    applyRendererSnapshot(state, await card.update({ provider, model }))
     if (apiKey) {
-      const keysSnapshot = await window.aiSettings.setApiKey(provider, apiKey)
-      applyRendererSnapshot(state, keysSnapshot)
+      applyRendererSnapshot(state, await card.setKey(provider, apiKey))
       apiKeyInput.value = ''
-      setStatus(state, 'Provider, model, and API key saved.', 'success')
-    } else {
-      setStatus(state, 'Provider and model saved.', 'success')
     }
-
-    state.ai.model = model
-    syncProviderUi(state)
+    setStatus(state, card, apiKey ? card.messages.savedWithKey : card.messages.saved, 'success')
+    renderModelControl(state, card, slice.model)
+    // A provider key is shared between cards: refresh every chip
+    Object.values(CARDS).forEach(other => updateKeyStatusChip(state, other))
   } catch (error) {
-    setStatus(state, error.message || 'Unable to save AI settings.', 'error')
+    setStatus(state, card, error.message || card.messages.failed, 'error')
   } finally {
-    renderStatusBanner(state)
-    setSavingState(state, false)
+    setSavingState(state, card, false)
   }
 }
 
-async function clearProviderKey(state) {
-  setSavingState(state, true)
-  setStatus(state, '')
-  renderStatusBanner(state)
-
+async function clearCardKey(state, card) {
+  if (!card.clearKey) return
+  setSavingState(state, card, true)
+  setStatus(state, card, '')
   try {
-    const snapshot = await window.aiSettings.clearApiKey(state.ai.provider)
-    applyRendererSnapshot(state, snapshot)
-    setStatus(state, 'Saved API key removed for this provider.', 'success')
-    updateKeyStatusChip(state)
+    applyRendererSnapshot(state, await card.clearKey(sliceOf(state, card).provider))
+    setStatus(state, card, card.messages.cleared, 'success')
+    Object.values(CARDS).forEach(other => updateKeyStatusChip(state, other))
   } catch (error) {
-    setStatus(state, error.message || 'Unable to clear the API key.', 'error')
+    setStatus(state, card, error.message || 'Unable to clear the API key.', 'error')
   } finally {
-    renderStatusBanner(state)
-    setSavingState(state, false)
+    setSavingState(state, card, false)
   }
 }
 
-async function saveVoiceSettings(state) {
-  const providerSelect = document.getElementById('voice-provider-select')
-  const modelInput = document.getElementById('voice-model-input')
-  const apiKeyInput = document.getElementById('voice-api-key-input')
-  if (!providerSelect || !modelInput || !apiKeyInput) return
+function bindCard(state, card) {
+  const providerSelect = byId(`${card.prefix}-provider-select`)
+  const saveBtn = byId(`${card.prefix}-settings-save-btn`)
+  if (!providerSelect || !saveBtn) return
 
-  const provider = providerSelect.value
-  const model = modelInput.value.trim() || getDefaultVoiceModel(state.voice, provider)
-  const apiKey = apiKeyInput.value.trim()
+  providerSelect.addEventListener('change', () => {
+    const slice = sliceOf(state, card)
+    slice.provider = providerSelect.value
+    renderModelControl(state, card, modelForProvider(slice, slice.provider))
+    updateKeyStatusChip(state, card)
+    setSavingState(state, card, false)
+  })
+  saveBtn.addEventListener('click', () => saveCard(state, card))
+  byId(`${card.prefix}-settings-clear-key-btn`)?.addEventListener('click', () => clearCardKey(state, card))
 
-  setVoiceSavingState(state, true)
-  setVoiceStatus(state, '')
-  renderVoiceStatusBanner(state)
-
-  try {
-    const settingsSnapshot = await window.aiSettings.updateVoiceSettings({ provider, model })
-    applyRendererSnapshot(state, settingsSnapshot)
-
-    if (apiKey) {
-      const keysSnapshot = await window.aiSettings.setVoiceApiKey(provider, apiKey)
-      applyRendererSnapshot(state, keysSnapshot)
-      apiKeyInput.value = ''
-      setVoiceStatus(state, 'Voice provider, model, and API key saved.', 'success')
-    } else {
-      setVoiceStatus(state, 'Voice provider and model saved.', 'success')
-    }
-
-    state.voice.model = model
-    syncVoiceProviderUi(state)
-  } catch (error) {
-    setVoiceStatus(state, error.message || 'Unable to save voice settings.', 'error')
-  } finally {
-    renderVoiceStatusBanner(state)
-    setVoiceSavingState(state, false)
-  }
-}
-
-async function clearVoiceKey(state) {
-  setVoiceSavingState(state, true)
-  setVoiceStatus(state, '')
-  renderVoiceStatusBanner(state)
-
-  try {
-    const snapshot = await window.aiSettings.clearVoiceApiKey(state.voice.provider)
-    applyRendererSnapshot(state, snapshot)
-    setVoiceStatus(state, 'Saved API key removed for this voice provider.', 'success')
-    updateVoiceKeyStatusChip(state)
-  } catch (error) {
-    setVoiceStatus(state, error.message || 'Unable to clear voice API key.', 'error')
-  } finally {
-    renderVoiceStatusBanner(state)
-    setVoiceSavingState(state, false)
-  }
+  updateKeyStatusChip(state, card)
+  setSavingState(state, card, Boolean(sliceOf(state, card).isSaving))
 }
 
 export async function hydrateAiSettingsState(state) {
   if (!window.aiSettings?.get) return
-
   try {
-    const snapshot = await window.aiSettings.get()
-    applyRendererSnapshot(state, snapshot)
+    applyRendererSnapshot(state, await window.aiSettings.get())
   } catch (error) {
-    setStatus(state, error.message || 'Unable to load AI settings.', 'error')
+    state.ai.statusMessage = error.message || 'Unable to load AI settings.'
+    state.ai.statusTone = 'error'
   }
 }
 
 export function bindAiSettingsSection(state) {
-  const providerSelect = document.getElementById('ai-provider-select')
-  const modelInput = document.getElementById('ai-model-input')
-  const saveBtn = document.getElementById('ai-settings-save-btn')
-  const clearKeyBtn = document.getElementById('ai-settings-clear-key-btn')
-  if (!providerSelect || !modelInput || !saveBtn || !clearKeyBtn) return
+  bindCard(state, CARDS.ai)
+}
 
-  providerSelect.addEventListener('change', () => {
-    state.ai.provider = providerSelect.value
-
-    if (!modelInput.value.trim()) {
-      const fallbackModel = getDefaultModel(state.ai, state.ai.provider)
-      state.ai.model = fallbackModel
-      modelInput.value = fallbackModel
-    }
-
-    syncProviderUi(state)
-    renderStatusBanner(state)
-    setSavingState(state, false)
-  })
-
-  modelInput.addEventListener('input', () => {
-    state.ai.model = modelInput.value
-  })
-
-  saveBtn.addEventListener('click', () => {
-    saveAiSettings(state)
-  })
-
-  clearKeyBtn.addEventListener('click', () => {
-    clearProviderKey(state)
-  })
-
-  syncModelSuggestions(state)
-  updateKeyStatusChip(state)
-  renderStatusBanner(state)
-  setSavingState(state, state.ai.isSaving)
+export function bindTeachSettingsSection(state) {
+  bindCard(state, CARDS.teach)
 }
 
 export function bindVoiceSettingsSection(state) {
-  const providerSelect = document.getElementById('voice-provider-select')
-  const modelInput = document.getElementById('voice-model-input')
-  const saveBtn = document.getElementById('voice-settings-save-btn')
-  const clearKeyBtn = document.getElementById('voice-settings-clear-key-btn')
-  if (!providerSelect || !modelInput || !saveBtn || !clearKeyBtn) return
-
-  providerSelect.addEventListener('change', () => {
-    state.voice.provider = providerSelect.value
-
-    const availableModels = getVoiceModelOptions(state.voice, state.voice.provider)
-    if (!modelInput.value.trim() || (availableModels.length && !availableModels.includes(modelInput.value.trim()))) {
-      const fallbackModel = getDefaultVoiceModel(state.voice, state.voice.provider)
-      state.voice.model = fallbackModel
-      modelInput.value = fallbackModel
-    }
-
-    syncVoiceProviderUi(state)
-    renderVoiceStatusBanner(state)
-    setVoiceSavingState(state, false)
-  })
-
-  modelInput.addEventListener('input', () => {
-    state.voice.model = modelInput.value
-  })
-
-  saveBtn.addEventListener('click', () => {
-    saveVoiceSettings(state)
-  })
-
-  clearKeyBtn.addEventListener('click', () => {
-    clearVoiceKey(state)
-  })
-
-  syncVoiceModelSuggestions(state)
-  updateVoiceKeyStatusChip(state)
-  renderVoiceStatusBanner(state)
-  setVoiceSavingState(state, state.voice?.isSaving)
+  bindCard(state, CARDS.voice)
 }

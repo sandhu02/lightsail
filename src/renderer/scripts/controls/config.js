@@ -36,6 +36,15 @@ export const controlsState = {
     statusTone: 'info',
     isSaving: false
   },
+  teach: {
+    provider: 'openai',
+    model: 'gpt-6-luna',
+    providers: [],
+    keyStatus: {},
+    statusMessage: '',
+    statusTone: 'info',
+    isSaving: false
+  },
   developerTools: {
       isDevToolsOpen: false
   }

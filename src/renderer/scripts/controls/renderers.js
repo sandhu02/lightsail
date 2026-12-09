@@ -1,10 +1,9 @@
 import {
-  getModelOptions,
   getProviderOptions,
   hasSavedKey,
-  getVoiceModelOptions,
   getVoiceProviderOptions,
-  hasSavedVoiceKey
+  hasSavedVoiceKey,
+  modelControlHtml
 } from './aiConfig.js'
 
 function escapeHtml(value) {
@@ -84,14 +83,67 @@ function cardTemplate(title, subtitle, body) {
   `
 }
 
+export function renderTeachCard(state) {
+  const teachState = state.teach || {}
+  const providerOptions = getProviderOptions(teachState)
+    .map(provider => `<option value="${provider.id}" ${teachState.provider === provider.id ? 'selected' : ''}>${provider.label}</option>`)
+    .join('')
+  const keyConfigured = hasSavedKey(teachState, teachState.provider)
+
+  return cardTemplate(
+    'Teach Mode',
+    'Model that turns your recordings and narration into saved tasks, and then runs those tasks. Uploaded videos are always analyzed with Gemini.',
+    `
+      ${rowTemplate(
+        'Provider',
+        'OpenAI transcribes your narration, then reads it with the screenshots. Gemini listens to the audio directly.',
+        `
+          <select id="teach-provider-select">
+            ${providerOptions}
+          </select>
+        `
+      )}
+      ${rowTemplate(
+        'Model',
+        'GPT-6 Luna gives the best balance of accuracy and cost. Larger models plan better but cost more per run.',
+        `
+          <div class="ai-input-group" id="teach-model-control">
+            ${modelControlHtml('teach-model-input', teachState, teachState.provider, teachState.model)}
+          </div>
+        `
+      )}
+      ${rowTemplate(
+        'API key',
+        'Shared with the other settings for the same provider. Leave empty to keep the saved key.',
+        `
+          <div class="ai-input-group">
+            <input id="teach-api-key-input" type="password" value="" placeholder="Paste a new API key" />
+          </div>
+        `
+      )}
+      ${rowTemplate(
+        'Current key status',
+        'Teach Mode needs a key for the selected provider.',
+        `<span class="chip" id="teach-key-status-chip" data-status="${keyConfigured ? 'configured' : 'missing'}">${keyConfigured ? 'Configured' : 'Not set'}</span>`
+      )}
+      <div class="row">
+        <div class="meta">
+          <span class="label">Apply Teach Mode configuration</span>
+          <span class="hint">Applies to the next recording analysis and the next task run.</span>
+        </div>
+        <div class="actions">
+          <button class="btn primary" type="button" id="teach-settings-save-btn">Save Teach Mode</button>
+        </div>
+      </div>
+      <p id="teach-settings-status" class="inline-status" data-tone="${teachState.statusTone || 'info'}" ${teachState.statusMessage ? '' : 'hidden'}>${escapeHtml(teachState.statusMessage || '')}</p>
+    `
+  )
+}
+
 export function renderVoiceCard(state) {
   const voiceState = state.voice || {}
   const providerOptions = getVoiceProviderOptions(voiceState)
     .map(provider => `<option value="${provider.id}" ${voiceState.provider === provider.id ? 'selected' : ''}>${provider.label}</option>`)
-    .join('')
-
-  const modelOptions = getVoiceModelOptions(voiceState, voiceState.provider)
-    .map(model => `<option value="${model}"></option>`)
     .join('')
 
   const keyConfigured = hasSavedVoiceKey(voiceState, voiceState.provider)
@@ -102,7 +154,7 @@ export function renderVoiceCard(state) {
     `
       ${rowTemplate(
         'Speech Provider',
-        'Choose which speech recognition provider to use for voice input (Gemini or OpenAI Whisper).',
+        'Choose which speech recognition provider to use for voice input (Gemini or OpenAI).',
         `
           <select id="voice-provider-select">
             ${providerOptions}
@@ -113,9 +165,8 @@ export function renderVoiceCard(state) {
         'Model',
         'Transcription model used to transcribe spoken speech into text.',
         `
-          <div class="ai-input-group">
-            <input id="voice-model-input" type="text" value="${escapeHtml(voiceState.model)}" placeholder="Model name" list="voice-model-suggestions" />
-            <datalist id="voice-model-suggestions">${modelOptions}</datalist>
+          <div class="ai-input-group" id="voice-model-control">
+            ${modelControlHtml('voice-model-input', voiceState, voiceState.provider, voiceState.model)}
           </div>
         `
       )}
@@ -226,10 +277,6 @@ export const sectionRenderers = {
       .map(provider => `<option value="${provider.id}" ${state.ai.provider === provider.id ? 'selected' : ''}>${provider.label}</option>`)
       .join('')
 
-    const modelOptions = getModelOptions(state.ai, state.ai.provider)
-      .map(model => `<option value="${model}"></option>`)
-      .join('')
-
     const keyConfigured = hasSavedKey(state.ai, state.ai.provider)
 
     const generalAiCard = cardTemplate(
@@ -247,11 +294,10 @@ export const sectionRenderers = {
         )}
         ${rowTemplate(
           'Model',
-          'Choose a suggested model or type a compatible custom id.',
+          'Model used by Ask AI and Auto-Navigation.',
           `
-            <div class="ai-input-group">
-              <input id="ai-model-input" type="text" value="${escapeHtml(state.ai.model)}" placeholder="Model name" list="ai-model-suggestions" />
-              <datalist id="ai-model-suggestions">${modelOptions}</datalist>
+            <div class="ai-input-group" id="ai-model-control">
+              ${modelControlHtml('ai-model-input', state.ai, state.ai.provider, state.ai.model)}
             </div>
           `
         )}
@@ -283,9 +329,10 @@ export const sectionRenderers = {
       `
     )
 
+    const teachCard = renderTeachCard(state)
     const voiceCard = renderVoiceCard(state)
 
-    return `${generalAiCard}\n${voiceCard}`
+    return `${generalAiCard}\n${teachCard}\n${voiceCard}`
   },
 
   developerTools: (state, ipcRenderer) => {

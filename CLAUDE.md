@@ -14,6 +14,7 @@ LightSail is an **Electron-based AI browser** built as a Final Year Project (FYP
 | Frontend | Vanilla HTML / CSS / JavaScript |
 | Fonts | DM Sans (Google Fonts) |
 | State | electron-store (settings), keytar (API keys) |
+| Local embeddings | @huggingface/transformers (ONNX Runtime) in an Electron utility process |
 | AI Providers | Gemini (default), OpenAI, Custom |
 | Voice STT | Gemini 1.5 Flash multimodal (audio → text) |
 
@@ -40,11 +41,12 @@ lightSail/
 │   │       │   └── aiSettingsService.js
 │   │       ├── providers/
 │   │       │   ├── geminiProvider.js   # Gemini generateContent + tools
-│   │       │   ├── openaiProvider.js   # OpenAI chat completions + tools
+│   │       │   ├── openaiProvider.js   # OpenAI: Responses API for tools/structured output, transcription
 │   │       │   └── customChatProvider.js
 │   │       └── features/
 │   │           ├── ask_ai/             # Page Q&A feature
-│   │           └── auto_nav/           # Autonomous navigation agent
+│   │           ├── auto_nav/           # Autonomous navigation agent
+│   │           └── history_search/     # Smart History: planner/answers + local RAG index (utility process)
 │   ├── preload/
 │   │   ├── preload.js             # contextBridge: tabs, ai, auth, agent, electronAPI
 │   │   └── viewPreload.js         # Injected into BrowserView tabs
@@ -99,6 +101,9 @@ All IPC is registered in `src/main/ipcHandlers.js` and bridged through `src/prel
 | `ai:settings:update` | invoke | Change provider or model |
 | `ai:key:set` | invoke | Store API key via keytar |
 | `ai:key:clear` | invoke | Remove stored API key |
+| `ai:teach-settings:update` | invoke | Teach Mode `{ provider: openai|gemini, model }`; `ai:settings:get` returns it under `teach` |
+| `ai:document:save` | invoke | `{ format, title, content }` with format `docx` or `xlsx` → Word/Excel file in Downloads (shell only) |
+| `ai:document:open` / `ai:document:show` | invoke | Open / reveal a file LightSail generated this session (other paths rejected) |
 
 ### `window.agent`
 | Channel | Type | Description |
@@ -126,14 +131,17 @@ All handlers live in `registerHistoryAndBookmarkHandlers()` and reject non-`file
 | Channel | Type | Description |
 |---|---|---|
 | `history:list` / `history:delete` / `history:clear` | invoke | Visits + searches (`type: visit|search`, search entries carry `query`/`engine`) |
-| `history:smart-search` | invoke | Natural-language question → `{ answer, results, usedAi, notice }` (`ai/features/history_search/`) |
+| `history:smart-search` | invoke | Natural-language question → `{ answer, results, sources, detail, usedAi, notice, filter }` (`ai/features/history_search/`) |
+| `history:index-status` / `history:index-settings` | invoke | Local page index stats `{ available, capturePageContent, pages, withContent, embedded, pending, model }` / set `{ capturePageContent }` (off deletes saved page text) |
 | `history:changed` | on | Debounced "history updated" ping |
 | `bookmarks:list/add/remove/update` | invoke | Bookmark CRUD |
 | `bookmarks:toggle-active` | invoke | Toolbar star: bookmark / un-bookmark the sender window's active tab |
 | `bookmarks:changed` | on | Full list after every change |
 
 - History is recorded in `TabsManager` on `did-navigate` / `did-navigate-in-page`; ghost tabs and `file://` pages are never recorded.
-- Smart search: the LLM only sees the question when planning a filter (types, keywords, local date range); filtering is local; at most 40 matching records go to the answer step. Uses the main provider if it's Gemini/OpenAI with a key, else any saved Gemini/OpenAI key, else a local rule-based parser.
+- Smart search: the LLM only sees the question when planning a filter (types, keywords, local date range, `topic`, `detail: brief|detailed`); scoping and ranking are local; the answer step gets at most 40 records plus retrieved page passages (6 brief / 16 detailed) and cites pages as `[n]`. Uses the main provider if it's Gemini/OpenAI with a key, else any saved Gemini/OpenAI key, else a local rule-based parser.
+- **Local RAG index** (`history_search/historyIndex.js` → utility process `historyIndexWorker.js`): one document per page (key = URL without hash/tracking params), search or download. Head = title + URL words; chunks = meta description + readable text (≤ 8,000 chars, ~900-char passages, 3,000 pages max). Embeddings come from `Xenova/all-MiniLM-L6-v2` (q8, 384-dim, via `@huggingface/transformers`), downloaded once to `userData/models` (or read from `assets/models`) and stored as int8 in `userData/history-index/pages-XX.json` (16 shards, debounced atomic writes). Retrieval = cosine + BM25 hybrid. With no model (offline), the keyword half still works.
+- Page text is read by `TabsManager._capturePageText` 1.5 s after `did-finish-load` / 2.5 s after SPA navigation, in an isolated world (`pageExtract.js`). Skipped: Ghost tabs, internal pages, search-result pages, sign-in/mail/payment URLs (`pageKeys.isSensitivePage`), pages with a visible password field, and everything when "Remember page text" is off. The index follows history via `HistoryManager.onChange` (deletes prune docs); `history:clear` clears it.
 
 ### `window.teach` / `window.workflows` (Teach Mode)
 Exposed by `viewPreload.js` on internal (`file://`) pages only; the shell gets `window.teach` (getState/finish/cancel/onState) and `window.workflowEvents` from `preload.js`. All handlers are in `registerTeachModeHandlers()` in `ipcHandlers.js` and reject non-`file://` senders.
@@ -159,8 +167,9 @@ Plan: `Teach_mode_implementation_plan.md`. Code: `src/main/ai/features/teach_mod
 
 - **Recording.** Start Teach on Home. DOM events and JPEG snapshots follow the active tab in the recording window. Switching into a Ghost tab ends the recording.
 - **Audio.** The shell recording bar has independent Microphone and Device audio toggles, initially off. `teachAudio.js` records a separate WebM/Opus clip for each enabled interval. The Windows device source uses Electron loopback. The display grant is restricted to the recording shell's main frame and a user gesture. Video tracks are released immediately. Finish collects the clips, including when triggered by Home or a recording limit. Cancel releases the tracks and discards the session.
-- **Analysis.** Gemini receives the normalized events, selected screenshots and timestamped audio. It uses the voice-settings Gemini key first, then the general Gemini key. Clear spoken instructions alone can produce a draft. Review the ordered outcomes, editable parameters and delivery destination on Tasks before saving.
-- **Replay.** Saved tasks prefer an OpenAI key and fall back to the normal Auto-Nav settings. A `task` step describes an outcome such as finding matching email or delivering a report. Runs use current site data. Existing click/type workflows retain recorded target hints. Replay has a 150-step minimum budget and a 300-step ceiling.
+- **Model.** Controls → AI Settings → Teach Mode selects the provider and model for analysis and replay (default OpenAI `gpt-6-luna`). Keys are shared per provider: OpenAI uses the main key, then the voice key; Gemini uses the voice key, then the main key. Uploaded videos always use Gemini.
+- **Analysis.** The model receives the normalized events, selected screenshots and narration. With OpenAI, each audio clip is first transcribed with `gpt-transcribe`; Gemini receives the audio directly. Clear spoken instructions alone can produce a draft. Narration is the source of intent; narrated steps are added even when not demonstrated, and narration wins over the demonstration. Run-dependent items (an email, a search result) become `dynamic` steps with a `selectionRule` and an `example`; they never store a recorded target. A clicked list row with long text is also treated as dynamic. Generated content (queries, research, email bodies) is never a parameter. Run-wide `guidelines` are saved with the task. Review the ordered outcomes, editable parameters and delivery destination on Tasks before saving.
+- **Replay.** Saved tasks use the Teach Mode provider and model, falling back to the Auto-Nav settings when that provider has no key. A `task` step describes an outcome such as finding matching email or delivering a report. Runs use current site data. Dynamic steps are re-chosen by rule on every run, with the teaching example shown only as something not to reuse. Click/type steps on fixed controls keep recorded target hints. Replay has a 150-step minimum budget and a 300-step ceiling.
 - **Store:** `electron-store` file `workflows.json`. Sensitive inputs (passwords/OTP) are masked in the preload and never persisted.
 
 ---
@@ -170,14 +179,16 @@ Plan: `Teach_mode_implementation_plan.md`. Code: `src/main/ai/features/teach_mod
 Auto-Nav allows 150 actions per run. The shared orchestrator keeps the goal, current snapshot, named working notes, recent action summaries and up to three complete tool exchanges. Notes and the prepared document live in memory for that run. Task tabs include the initial tab, tabs opened by the agent, and links opened from those tabs. Stop cancels an in-flight provider call or rate-limit wait.
 
 - Use `read_text` with its continuation offset for long sources. `save_note` carries findings and their source URLs across pages.
-- `create_document` builds an editable Word package with a title, headings, lists and paragraphs. `attach_document` transfers that generated file to a web upload input or file chooser. `paste_content` uses the system clipboard and the focused web editor for formatted documents or tab-separated spreadsheet rows.
+- `create_document` builds an editable Word package (headings, lists, tables, bold/italic); `create_spreadsheet` builds an Excel workbook from Markdown tables or tab-separated rows (`## Name` = sheet). `save_document` writes the prepared file to Downloads; the run summary shows Open / Show-in-folder chips. Builders live in `ai/features/documents/officeDocuments.js` (shared with Ask AI, whose answers get Word/Excel export buttons via `scripts/generatedFiles.js`). `attach_document` transfers that generated file to a web upload input or file chooser. `paste_content` uses the system clipboard and the focused web editor for formatted documents or tab-separated spreadsheet rows.
 - Gmail, Word for the web, Docs, Sheets and Drive workflows operate through the signed-in browser session. Their pages supply the evidence for sent, uploaded or saved status.
 
 ## AI Provider System
 
 Providers configured in `src/main/ai/settings/aiCatalog.js`.
 
-**Default provider:** `gemini` (`gemini-2.5-flash`)
+**Default provider:** `gemini` (`gemini-2.5-flash`). OpenAI default: `gpt-6-luna`.
+
+Catalog models are `{ id, label }` and appear as dropdowns in Controls. The Custom provider has no list and keeps a text field. OpenAI tool calls use the Responses API, because GPT-6 models only support function calling there; reasoning models get `reasoning.effort` instead of `temperature`.
 
 **To add a new provider:**
 1. Add entry to `AI_PROVIDER_CATALOG` in `aiCatalog.js`

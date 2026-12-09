@@ -34,7 +34,8 @@ function substituteSteps(workflow, values) {
     ...step,
     url: step.url ? substituteParams(step.url, values) : step.url,
     value: step.value !== undefined ? substituteParams(step.value, values) : step.value,
-    description: substituteParams(step.description, values)
+    description: substituteParams(step.description, values),
+    selectionRule: step.selectionRule ? substituteParams(step.selectionRule, values) : step.selectionRule
   }))
 }
 
@@ -46,18 +47,25 @@ function describeStep(step, i) {
     extras.push(`value: "${step.value}"`)
   }
   if (step.pressEnter && !/enter/i.test(step.description)) extras.push('then press Enter')
-  if (step.target?.text && !step.description.includes(step.target.text)) extras.push(`element text: "${step.target.text}"`)
+  if (!step.dynamic && step.target?.text && !step.description.includes(step.target.text)) extras.push(`element text: "${step.target.text}"`)
   if (extras.length) line += ` (${extras.join('; ')})`
+  if (step.dynamic) {
+    line += `\n   Decide on this run: ${step.selectionRule || "choose the item that matches this step's intent on the current page."}`
+    if (step.example) line += `\n   While teaching, the user opened "${step.example}" only as an example. Do not pick it again unless it is the item that matches the rule now.`
+  }
+  if (step.output) line += `\n   Keep for later steps (save_note): ${step.output}`
   return line
 }
 
 function buildWorkflowGoalPrompt(workflow, steps) {
-  return `Perform this saved task that the user taught the browser. Follow the plan in order.
-For each outcome, take the browser actions needed to reach and verify it. Use fresh mail, research, notes and document contents from this run. Preserve the user's topic, recipients, formatting and destinations. If a step would submit a payment, send a message, or delete data, do it only because it is an explicit plan step.
-If the task cannot be completed (login required, CAPTCHA, missing element), call done with success=false and explain briefly.
+  const guidelines = (workflow.guidelines || []).filter(Boolean)
+  return `Perform this saved task that the user taught the browser. Follow the plan in order, but think about each step: it describes intent, not a fixed click path.
+The user demonstrated the task once with example data. Pages now show current data: emails, search results, items and their contents differ from the teaching session. Pick every run-dependent item by the step's rule on the current page (for example, the newest unread matching email), never by what was opened while teaching.
+Derive search queries, research, summaries, subjects, bodies and documents from what you find on this run. For each outcome, take the browser actions needed to reach and verify it. Preserve the user's topic, recipients, formatting and destinations. If a step would submit a payment, send a message, or delete data, do it only because it is an explicit plan step.
+If the task cannot be completed (login required, CAPTCHA, missing element, or nothing matches a step's rule), call done with success=false and explain briefly.
 
 Task: ${workflow.name}
-${workflow.description ? `About: ${workflow.description}\n` : ''}The browser tab has already been opened at ${workflow.startUrl} (if step 1 only opens that page, it is already done).
+${workflow.description ? `About: ${workflow.description}\n` : ''}${guidelines.length ? `Rules for every run:\n${guidelines.map(g => `- ${g}`).join('\n')}\n` : ''}The browser tab has already been opened at ${workflow.startUrl} (if step 1 only opens that page, it is already done).
 
 Plan:
 ${steps.map(describeStep).join('\n')}
@@ -82,7 +90,7 @@ function createHintProvider(steps, startUrl) {
     const hints = []
     for (let i = progress; i < Math.min(steps.length, progress + 2); i++) {
       const step = steps[i]
-      if (!HINT_ACTIONS.has(step.action) || !step.target) continue
+      if (!HINT_ACTIONS.has(step.action) || step.dynamic || !step.target) continue
       const index = await resolveTargetIndex(webContents, step.target)
       if (index !== null) {
         const label = step.target.text || step.target.ariaLabel || step.target.placeholder || step.description
