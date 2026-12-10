@@ -171,6 +171,20 @@ class ActionExecutor {
         const rect = el.getBoundingClientRect();
         return { success: true, point: { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) } };
       }
+      if (el.hasAttribute('data-autonav-clickable')) {
+        // Made clickable by page script (e.g. a table row): click it with the real mouse, as a person
+        // would, on a point that lands on the element and not on a control nested inside it.
+        const r = el.getBoundingClientRect();
+        for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.05, 0.5], [0.5, 0.2], [0.5, 0.8]]) {
+          const x = r.left + r.width * fx, y = r.top + r.height * fy;
+          if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) continue;
+          const hit = document.elementFromPoint(x, y);
+          if (!hit || !el.contains(hit)) continue;
+          const control = hit.closest('a, button, input, select, textarea, label, [role="button"], [role="link"], [role="checkbox"]');
+          if (control && control !== el && el.contains(control)) continue;
+          return { success: true, point: { x: Math.round(x), y: Math.round(y) }, hover: true, message: \`Clicked <\${tag}>\${text ? ' "' + text + '"' : ''}\` };
+        }
+      }
       // Trigger focus and mouse events for high framework compatibility
       if (typeof el.focus === 'function') el.focus();
 
@@ -199,8 +213,9 @@ class ActionExecutor {
     }
     if (result.point) {
       this.webContents.focus()
+      if (result.hover) this.webContents.sendInputEvent({ type: 'mouseMove', ...result.point })
       for (const type of ['mouseDown', 'mouseUp']) this.webContents.sendInputEvent({ type, ...result.point, button: 'left', clickCount: 1 })
-      return { success: true, message: 'Clicked editor surface.' }
+      return { success: true, message: result.message || 'Clicked editor surface.' }
     }
     return result
   }

@@ -2,9 +2,22 @@
  * DOM Inspection Engine for Auto-Navigation Agent.
  * Executes JavaScript in the active tab to extract interactive elements
  * and inject visual index badges.
+ *
+ * Elements come from two sources:
+ *  - native controls (links, buttons, inputs, ARIA widgets, editor surfaces);
+ *  - "script-clickable" elements that page JavaScript makes clickable (a <tr> or <div> with a
+ *    click handler). These carry no semantic markup, so they are recognised by the outermost
+ *    cursor:pointer box, :hover cursor rules, onclick handlers, React/Vue click props and, when
+ *    the DevTools protocol is available, the element's own click listeners. A click handler on a
+ *    table or list (event delegation) marks its rows. They only fill slots left by native controls.
  */
 
 const MAX_ELEMENTS = 110
+const SCAN_LIMIT = 15000 // elements inspected for script-clickable signals
+
+const NATIVE_SELECTOR = 'a, button, input, textarea, select, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="option"], [role="switch"], [role="treeitem"], [role="combobox"], [role="textbox"], [role="searchbox"], [role="row"], tr[tabindex], tr.zA, [role="gridcell"], [role="grid"], [role="document"], .kix-page-paginated, .waffle-grid-container, canvas, iframe, [contenteditable], [contenteditable="true"]'
+// Single controls: a clickable element nested inside one of these is the same control.
+const ATOMIC_SELECTOR = 'a, button, select, textarea, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="option"], [role="switch"], [role="row"], tr[tabindex], tr.zA, [contenteditable]'
 
 /**
  * Removes all injected autonav markers and data attributes from the page.
@@ -17,10 +30,37 @@ async function cleanupMarkers(webContents) {
   try {
     await webContents.executeJavaScript(`(() => {
       document.querySelectorAll('[data-autonav-marker]').forEach(el => el.remove());
-      document.querySelectorAll('[data-autonav-index]').forEach(el => el.removeAttribute('data-autonav-index'));
+      document.querySelectorAll('[data-autonav-index]').forEach(el => { el.removeAttribute('data-autonav-index'); el.removeAttribute('data-autonav-clickable'); });
     })()`)
   } catch (err) {
     // Ignore errors if tab was navigated or destroyed
+  }
+}
+
+/**
+ * Runs the snapshot script through the DevTools protocol so the console helper getEventListeners()
+ * can see listeners added with addEventListener. Falls back to executeJavaScript (same main world,
+ * without listener detection) when the protocol is unavailable.
+ */
+async function evaluateSnapshot(webContents, script) {
+  const debug = webContents.debugger
+  let attachedHere = false
+  try {
+    if (!debug.isAttached()) {
+      debug.attach('1.3')
+      attachedHere = true
+    }
+    const { result, exceptionDetails } = await debug.sendCommand('Runtime.evaluate', {
+      expression: script,
+      includeCommandLineAPI: true,
+      returnByValue: true
+    })
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text)
+    return result.value
+  } catch (_) {
+    return webContents.executeJavaScript(script)
+  } finally {
+    if (attachedHere && debug.isAttached()) debug.detach()
   }
 }
 
@@ -38,11 +78,116 @@ async function buildDOMSnapshot(webContents) {
   const snapshotScript = `(() => {
     // 1. Clean up any existing markers
     document.querySelectorAll('[data-autonav-marker]').forEach(el => el.remove());
-    document.querySelectorAll('[data-autonav-index]').forEach(el => el.removeAttribute('data-autonav-index'));
+    document.querySelectorAll('[data-autonav-index]').forEach(el => { el.removeAttribute('data-autonav-index'); el.removeAttribute('data-autonav-clickable'); });
 
-    const selector = 'a, button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="option"], [role="textbox"], [role="searchbox"], [role="row"], tr[tabindex], tr.zA, [role="gridcell"], [role="grid"], [role="document"], .kix-page-paginated, .waffle-grid-container, canvas, iframe, [contenteditable], [contenteditable="true"]';
-    const allMatches = Array.from(document.querySelectorAll(selector));
+    const NATIVE = ${JSON.stringify(NATIVE_SELECTOR)};
+    const ATOMIC = ${JSON.stringify(ATOMIC_SELECTOR)};
+    const native = new Set(document.querySelectorAll(NATIVE));
+    const norm = s => String(s || '').replace(/\\s+/g, ' ').trim();
 
+    // 2. Script-clickable elements
+    // getEventListeners is a DevTools console helper: defined only when evaluated through the protocol.
+    const listenersOf = typeof getEventListeners === 'function' ? getEventListeners : null;
+    const CLICK_TYPES = ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup'];
+    const HANDLER_PROPS = ['onClick', 'onMouseDown', 'onMouseUp', 'onPointerDown', 'onPointerUp', 'onMousedown', 'onMouseup', 'onPointerdown', 'onPointerup'];
+    const hasClickHandler = el => {
+      if (el.onclick || el.onmousedown || el.onmouseup || el.onpointerdown || el.onpointerup) return true;
+      for (const key of Object.keys(el)) {
+        // React stores an element's props on it; Vue 3 stores its event invokers in _vei.
+        if (key.startsWith('__reactProps$') || key.startsWith('__reactEventHandlers$') || key === '_vei') {
+          const props = el[key];
+          if (props && HANDLER_PROPS.some(name => typeof props[name] === 'function')) return true;
+        }
+      }
+      if (listenersOf) {
+        try {
+          const map = listenersOf(el);
+          if (CLICK_TYPES.some(type => map[type] && map[type].length)) return true;
+        } catch (e) {}
+      }
+      return false;
+    };
+
+    // Rules such as "tr:hover { cursor: pointer }": the element before :hover is the clickable one.
+    const hoverHits = new Set();
+    const hoverSelectors = [];
+    const readRules = (rules, depth) => {
+      if (!rules || depth > 4) return;
+      for (const rule of Array.from(rules)) {
+        if (hoverSelectors.length >= 200) return;
+        const text = rule.selectorText;
+        if (text && rule.style && rule.style.cursor === 'pointer' && text.includes(':hover') && !text.includes('&')) {
+          for (const part of text.split(',')) {
+            const at = part.indexOf(':hover');
+            const base = at > 0 ? part.slice(0, at).trim() : '';
+            if (base && base !== '*') hoverSelectors.push(base);
+          }
+        } else if (!text && rule.cssRules) {
+          readRules(rule.cssRules, depth + 1); // @media, @supports, @layer
+        }
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) {
+      try { readRules(sheet.cssRules, 0); } catch (e) {} // cross-origin sheets cannot be read
+    }
+    for (const sel of hoverSelectors) {
+      try { document.querySelectorAll(sel).forEach(el => { if (hoverHits.size < 3000) hoverHits.add(el); }); } catch (e) {}
+    }
+
+    const cursors = new Map();
+    const cursorOf = el => {
+      if (!el || el.nodeType !== 1) return '';
+      let c = cursors.get(el);
+      if (c === undefined) { c = getComputedStyle(el).cursor; cursors.set(el, c); }
+      return c;
+    };
+
+    const DELEGATE = 'table, tbody, ul, ol, [role="list"], [role="listbox"], [role="table"], [role="rowgroup"]';
+    const ROWS = ':scope > tr, :scope > tbody > tr, :scope > li, :scope > [role="listitem"]';
+    const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'BR', 'HR', 'OPTION', 'OPTGROUP', 'LINK', 'META']);
+    const candidates = [];
+    const nodes = document.body ? document.body.getElementsByTagName('*') : [];
+    const scanCount = Math.min(nodes.length, ${SCAN_LIMIT});
+    for (let i = 0; i < scanCount; i++) {
+      const el = nodes[i];
+      if (native.has(el) || SKIP_TAGS.has(el.tagName)) continue;
+      if (el instanceof SVGElement && el.tagName.toLowerCase() !== 'svg') continue;
+      const pointerRoot = cursorOf(el) === 'pointer' && cursorOf(el.parentElement) !== 'pointer';
+      if (pointerRoot || hoverHits.has(el) || el.hasAttribute('data-href') || el.hasAttribute('data-url') || (el.hasAttribute('tabindex') && el.tabIndex >= 0)) {
+        candidates.push(el);
+      } else if (hasClickHandler(el)) {
+        if (el.matches(DELEGATE)) {
+          // A handler on a table or list usually serves its rows (event delegation).
+          Array.from(el.querySelectorAll(ROWS)).slice(0, 100).forEach(row => candidates.push(row));
+        } else {
+          candidates.push(el);
+        }
+      }
+    }
+
+    const extras = new Set();
+    const viewportArea = window.innerWidth * window.innerHeight;
+    const sameBox = (a, b) => Math.abs(a.left - b.left) < 4 && Math.abs(a.top - b.top) < 4 && Math.abs(a.width - b.width) < 8 && Math.abs(a.height - b.height) < 8;
+    for (const el of candidates) {
+      if (extras.has(el) || native.has(el)) continue;
+      const parent = el.parentElement;
+      if (parent && parent.closest(ATOMIC)) continue; // part of a control that is already listed
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4 || rect.width * rect.height > viewportArea * 0.4) continue;
+      const inner = el.querySelectorAll(ATOMIC);
+      if (inner.length > 3) continue; // a container of controls rather than a control
+      if (inner.length === 1 && norm(inner[0].innerText) === norm(el.innerText)) continue; // wraps one listed control
+      let up = parent, duplicate = false;
+      for (let depth = 0; up && depth < 6; depth++, up = up.parentElement) {
+        if (extras.has(up)) { duplicate = sameBox(up.getBoundingClientRect(), rect); break; }
+      }
+      if (!duplicate) extras.add(el);
+    }
+
+    const allMatches = Array.from(new Set([...native, ...extras]))
+      .sort((a, b) => a === b ? 0 : (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+
+    // 3. Visibility
     const visibleElements = [];
 
     for (const el of allMatches) {
@@ -69,7 +214,7 @@ async function buildDOMSnapshot(webContents) {
         continue;
       }
 
-      visibleElements.push({ el, rect });
+      visibleElements.push({ el, rect, extra: extras.has(el) });
     }
 
     const totalVisible = visibleElements.length;
@@ -77,8 +222,10 @@ async function buildDOMSnapshot(webContents) {
       if (upload || el.closest('[role="dialog"], [aria-modal="true"]')) return 0;
       return rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth ? 1 : 2;
     };
-    visibleElements.sort((a, b) => priority(a) - priority(b));
-    const capped = visibleElements.slice(0, ${MAX_ELEMENTS});
+    // Native controls keep their slots; script-clickable elements fill what is left in each tier.
+    const rank = item => priority(item) * 2 + (item.extra ? 1 : 0);
+    const kept = new Set(visibleElements.slice().sort((a, b) => rank(a) - rank(b)).slice(0, ${MAX_ELEMENTS}));
+    const capped = visibleElements.filter(item => kept.has(item)).sort((a, b) => priority(a) - priority(b));
     const isTruncated = totalVisible > ${MAX_ELEMENTS};
 
     const elementsData = [];
@@ -89,6 +236,7 @@ async function buildDOMSnapshot(webContents) {
     capped.forEach((item, index) => {
       const { el, rect } = item;
       el.setAttribute('data-autonav-index', String(index));
+      if (item.extra) el.setAttribute('data-autonav-clickable', 'true');
 
       // Inject visual marker badge
       const marker = document.createElement('div');
@@ -126,8 +274,10 @@ async function buildDOMSnapshot(webContents) {
         value: el.type !== 'password' && el.type !== 'file' && el.value !== undefined ? String(el.value).slice(0, 60) : '',
         href: (el.getAttribute('href') || '').slice(0, 500),
         type: el.getAttribute('type') || '',
-        ariaLabel: (el.getAttribute('aria-label') || el.title || (el.matches('.kix-page-paginated, .waffle-grid-container') ? 'Document editor surface' : '')).slice(0, 180),
+        ariaLabel: (el.getAttribute('aria-label') || el.getAttribute('title') || (el.matches('.kix-page-paginated, .waffle-grid-container') ? 'Document editor surface' : '') ||
+          (item.extra && !text && el.querySelector('img[alt]') ? el.querySelector('img[alt]').alt : '')).slice(0, 180),
         disabled: Boolean(el.disabled),
+        clickable: Boolean(item.extra),
         visible: true,
         rect: {
           x: Math.round(rect.x),
@@ -160,7 +310,7 @@ async function buildDOMSnapshot(webContents) {
     };
   })()`
 
-  return webContents.executeJavaScript(snapshotScript)
+  return evaluateSnapshot(webContents, snapshotScript)
 }
 
 /**
@@ -188,6 +338,7 @@ function snapshotToText(snapshot) {
     for (const el of snapshot.elements) {
       let desc = `[${el.index}] <${el.tag}>`
       if (el.role) desc += ` role="${el.role}"`
+      if (el.clickable) desc += ' clickable'
       if (el.type) desc += ` type="${el.type}"`
       if (el.placeholder) desc += ` placeholder="${el.placeholder}"`
       if (el.value) desc += ` value="${el.value}"`

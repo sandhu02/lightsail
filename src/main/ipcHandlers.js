@@ -526,6 +526,7 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks, pageI
   // Download handlers
   ipcMain.handle('downloads:getHistory', () => downloads.getHistory())
   ipcMain.handle('downloads:getActive', () => downloads.getActiveDownloads())
+  ipcMain.handle('downloads:status', () => downloads.getIndicatorState())
   ipcMain.handle('downloads:clearHistory', () => {
     downloads.clearHistory()
     pageIndex?.clear(['download'])

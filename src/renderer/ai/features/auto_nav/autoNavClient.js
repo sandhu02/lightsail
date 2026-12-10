@@ -25,6 +25,7 @@
     if (statusBadge) {
       const labels = {
         running: 'Running',
+        waiting: 'Waiting',
         completed: 'Completed',
         stopped: 'Stopped',
         max_steps_reached: 'Max Steps',
@@ -36,12 +37,14 @@
       statusBadge.title = `Status: ${statusBadge.textContent}`
     }
 
-    isAgentRunning = normalizedStatus === 'running'
+    // 'waiting' = paused for the user (CAPTCHA); the run is still live
+    const isLive = normalizedStatus === 'running' || normalizedStatus === 'waiting'
+    isAgentRunning = isLive
     if (input) input.disabled = isAgentRunning
     if (stopButton) stopButton.style.display = isAgentRunning ? 'inline-flex' : 'none'
     if (modeButton) modeButton.disabled = isAgentRunning
 
-    if (summary || error || (normalizedStatus !== 'running' && normalizedStatus !== 'idle')) {
+    if (summary || error || (!isLive && normalizedStatus !== 'idle')) {
       showSummary(summary, error, normalizedStatus, files)
     }
   }
@@ -80,12 +83,15 @@
   function renderOrUpdateStep(data) {
     if (!messages) return
 
-    const stepId = `agent-run-${runId}-step-${data.step}`
+    // data.key: an entry that isn't a model step (e.g. a CAPTCHA pause), shown under data.label
+    const stepId = `agent-run-${runId}-${data.key || 'step-' + data.step}`
     let stepEl = document.getElementById(stepId)
     const status = data.status || 'executing'
     let statusIcon = ''
     if (status === 'executing') {
       statusIcon = '<div class="step-spinner"></div>'
+    } else if (status === 'waiting') {
+      statusIcon = '<span class="step-waiting-icon" aria-hidden="true"></span>'
     } else if (status === 'done') {
       statusIcon = '<span class="step-done-icon">✓</span>'
     } else if (status === 'error') {
@@ -118,6 +124,7 @@
         paste_content: 'Pasting into the editor…',
         write_cells: 'Writing cells' + (args.cell ? ' from ' + args.cell : '') + '…',
         press_key: 'Pressing ' + args.key + '…',
+        wait_for_captcha: 'Waiting for you to solve the CAPTCHA…',
         done: args.summary || 'Task completed.'
       }
       detailText = details[data.tool] || detailText
@@ -133,7 +140,7 @@
     stepEl.setAttribute('data-status', status)
     stepEl.innerHTML = `
       <div class="step-header">
-        <span class="step-number">Step ${escapeHtml(data.step)}</span>
+        <span class="step-number">${escapeHtml(data.label || 'Step ' + data.step)}</span>
         ${data.tool ? `<span class="step-tool">${escapeHtml(data.tool)}</span>` : ''}
         <div class="step-status-icon">${statusIcon}</div>
       </div>

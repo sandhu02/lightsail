@@ -7,6 +7,7 @@ const MAX_STEPS = 150
 const AGENT_STATUS = {
   IDLE: 'idle',
   RUNNING: 'running',
+  WAITING: 'waiting', // paused for the user (CAPTCHA); only sent to the panel, the run stays RUNNING
   COMPLETED: 'completed',
   STOPPED: 'stopped',
   MAX_STEPS_REACHED: 'max_steps_reached',
@@ -17,6 +18,7 @@ const STEP_STATUS = {
   EXECUTING: 'executing',
   DONE: 'done',
   THINKING: 'thinking',
+  WAITING: 'waiting',
   ERROR: 'error'
 }
 
@@ -32,7 +34,8 @@ const STEP_STATUS = {
  * @property {string}  type        - type attribute (for inputs: 'text', 'password', 'submit'), else ''
  * @property {string}  ariaLabel   - aria-label attribute, else ''
  * @property {boolean} disabled    - Whether the element is disabled
- * @property {boolean} visible     - Whether the element is within the viewport and visible
+ * @property {boolean} clickable   - Made clickable by page script (e.g. a table row with a click handler), not a native control
+ * @property {boolean} visible    - Whether the element is within the viewport and visible
  * @property {Object}  rect        - Bounding rectangle {x, y, width, height}
  */
 

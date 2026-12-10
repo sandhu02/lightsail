@@ -489,15 +489,71 @@ bookmarkStarBtn?.addEventListener('click', async () => {
 window.bookmarks?.onChanged(setBookmarks)
 window.bookmarks?.list().then(res => setBookmarks(res?.items)).catch(() => {})
 
-// Download indicator
-const downloadIndicator = document.getElementById('download-indicator')
-if (window.electronAPI?.on) {
-  window.electronAPI.on('download:indicator', (data) => {
-    if (downloadIndicator) {
-      downloadIndicator.style.display = data.active ? 'block' : 'none'
-    }
-  })
+// Download ring around the toolbar Downloads button: fills with overall progress, spins while
+// a file size is unknown, greys out when paused and flashes green once everything has finished.
+const downloadRingBar = downloadBtn?.querySelector('.download-ring-bar')
+let downloadRingTimer = null
+
+function formatDownloadSize(bytes) {
+  if (!(bytes > 0)) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  return `${parseFloat((bytes / 1024 ** i).toFixed(1))} ${units[i]}`
 }
+
+function setDownloadLabel(status) {
+  const label = status || 'Downloads'
+  downloadBtn.title = label
+  downloadBtn.setAttribute('aria-label', status ? `Open downloads. ${status}` : 'Open downloads')
+}
+
+function renderDownloadRing(data = {}) {
+  if (!downloadBtn || !downloadRingBar) return
+  const active = Boolean(data.active)
+  const wasActive = downloadBtn.classList.contains('is-downloading')
+  const sizeKnown = typeof data.progress === 'number'
+
+  clearTimeout(downloadRingTimer)
+  downloadBtn.classList.remove('download-done', 'download-fade')
+  downloadBtn.classList.toggle('is-downloading', active)
+  downloadBtn.classList.toggle('is-indeterminate', active && !sizeKnown)
+  downloadBtn.classList.toggle('is-paused', active && Boolean(data.paused))
+  // Unfilled percentage; a 2% minimum keeps a visible dot at the very start
+  downloadRingBar.style.strokeDashoffset = active && sizeKnown
+    ? String(100 - Math.max(2, data.progress * 100))
+    : ''
+
+  if (active) {
+    const count = data.count || 1
+    const what = count === 1 ? '1 download' : `${count} downloads`
+    const amount = sizeKnown
+      ? `${Math.floor(data.progress * 100)}% (${formatDownloadSize(data.receivedBytes)} of ${formatDownloadSize(data.totalBytes)})`
+      : `${formatDownloadSize(data.receivedBytes)} so far`
+    setDownloadLabel(`${what} ${data.paused ? 'paused' : 'in progress'} — ${amount}`)
+  } else if (wasActive && data.finished === 'completed') {
+    setDownloadLabel('Download complete')
+    downloadBtn.classList.add('download-done')
+    downloadRingTimer = setTimeout(() => {
+      downloadBtn.classList.add('download-fade')
+      downloadRingTimer = setTimeout(() => {
+        downloadBtn.classList.remove('download-done', 'download-fade')
+        setDownloadLabel(null)
+      }, 300)
+    }, 1400)
+  } else {
+    setDownloadLabel(null)
+  }
+}
+
+// Initial state (e.g. a new window mid-download); a live event that arrives first wins
+let downloadRingLive = false
+window.electronAPI?.on?.('download:indicator', (data) => {
+  downloadRingLive = true
+  renderDownloadRing(data)
+})
+window.electronAPI?.getDownloadStatus?.()
+  .then(data => { if (!downloadRingLive) renderDownloadRing(data) })
+  .catch(() => {})
 
 // A saved Teach Mode task started: show its live steps in the Auto Navigate panel
 window.workflowEvents?.onRunStarted((data) => {

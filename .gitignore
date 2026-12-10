@@ -1,7 +1,57 @@
-.env
+# ── Dependencies ──────────────────────────────────────────
 /node_modules
+.npm/
+.pnpm-store/
+.yarn/
+
+# ── Build / packaging output (electron-builder, electron-forge) ──
 /dist
-/build  
+/build
+/out
+/release
+*.asar
+
+# ── Environment + secrets (API keys live in the OS keychain via keytar) ──
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ── Local AI models ───────────────────────────────────────
+# Optional bundled copy of the embedding model for the history index
+# (downloaded at runtime into userData/models when absent)
+/assets/models/
+*.onnx
+
+# ── Logs + caches ─────────────────────────────────────────
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.eslintcache
+.cache/
+coverage/
+*.tmp
+
+# ── Editors + tools ───────────────────────────────────────
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*~
+.claude/settings.local.json
+
+# ── OS files ──────────────────────────────────────────────
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ── Personal scratch files ────────────────────────────────
 todo
-test.txt
-newfile.svg

@@ -51,6 +51,33 @@ async function run() {
         '<p>The EU battery regulation requires 50 percent lithium recovery by 2027 and 80 percent by 2031.</p>' +
         '<p>Pyrometallurgy smelts whole cells, which is simpler but loses most of the lithium in the slag.</p></article>')
     }
+    if (req.url === '/courses') {
+      // Clickable only through page script: a delegated tbody listener (no cursor, role or tabindex),
+      // a :hover cursor rule and a React-style onClick prop.
+      return res.end('<title>Courses</title><style>.quiz:hover{cursor:pointer}</style><p>Select a row to open that course workspace.</p>' +
+        '<table><thead><tr><th>Course no</th><th>Course name</th></tr></thead><tbody id="courses">' +
+        '<tr data-code="HUM430"><td>HUM430</td><td>French</td></tr><tr data-code="CSC334"><td>CSC334</td><td>Parallel and Distributed Computing</td></tr></tbody></table>' +
+        '<div class="quiz">Quiz 3</div><div id="react">Open resources</div><output id="opened"></output><script>' +
+        'const show = t => document.querySelector("#opened").textContent = t;' +
+        'document.querySelector("#courses").addEventListener("click", e => { const row = e.target.closest("tr"); if (row && e.isTrusted) show("Opened " + row.dataset.code) });' +
+        'document.querySelector(".quiz").addEventListener("click", () => show("Quiz"));' +
+        'document.querySelector("#react")["__reactProps$fixture"] = { onClick() {} };</script>')
+    }
+    if (req.url === '/captcha-login') {
+      // reCAPTCHA-shaped widget: the anchor iframe (blocked offline, but laid out) + the token field it fills
+      return res.end('<title>Student Console</title><form id="f"><input name="reg" placeholder="Registration number">' +
+        '<div class="g-recaptcha"><div><iframe title="reCAPTCHA" style="width:304px;height:78px;border:0" ' +
+        'src="https://www.google.com/recaptcha/api2/anchor?k=fixture&size=normal"></iframe></div>' +
+        '<textarea id="g-recaptcha-response" name="g-recaptcha-response" style="display:none"></textarea></div>' +
+        '<button>Sign in</button><p id="msg"></p></form><script>document.querySelector("#f").onsubmit = e => { e.preventDefault();' +
+        'if (!document.querySelector("textarea").value) return void (msg.textContent = "Tick the I\'m not a robot box first.");' +
+        'location.href = "/quizzes" }</script>')
+    }
+    if (req.url === '/quizzes') {
+      // An invisible reCAPTCHA badge must not pause the run
+      return res.end('<title>Quizzes</title><main>French quiz 3 is due Friday.</main><div class="grecaptcha-badge">' +
+        '<iframe style="width:256px;height:60px;border:0" src="https://www.google.com/recaptcha/api2/anchor?k=fixture&size=invisible"></iframe></div>')
+    }
     if (req.url === '/members') return res.end('<title>Members</title><main><p>' + 'Private account page text. '.repeat(20) + '</p><input type="password"></main>')
     res.end('<title>Inbox</title><main>Assignment request from teacher</main>' +
       '<form onsubmit="event.preventDefault();document.querySelector(\'small\').textContent=\'Results for \'+this.q.value"><input name="q" placeholder="Search mail"></form><small></small>' +
@@ -72,7 +99,8 @@ async function run() {
   const TabManager = require('../src/main/TabsManager')
   const { registerIpcHandlers } = require('../src/main/ipcHandlers')
   const { AutoNavService } = require('../src/main/ai/features/auto_nav/autoNavService')
-  const { buildDOMSnapshot } = require('../src/main/ai/features/auto_nav/domSnapshotBuilder')
+  const { buildDOMSnapshot, snapshotToText } = require('../src/main/ai/features/auto_nav/domSnapshotBuilder')
+  const { ActionExecutor } = require('../src/main/ai/features/auto_nav/actionExecutor')
   const { attachDocument, createDocument } = require('../src/main/ai/features/auto_nav/researchDocument')
   const { prepareRun } = require('../src/main/ai/features/teach_mode/workflowRunner')
 
@@ -80,7 +108,7 @@ async function run() {
     offscreen: true, backgroundThrottling: false, preload: path.resolve(__dirname, '../src/preload/preload.js')
   } })
   const tabs = new TabManager(win)
-  registerIpcHandlers(tabs, { getHistory: () => [], getActiveDownloads: () => [] }, { bookmarks: { list: () => [] } })
+  registerIpcHandlers(tabs, { getHistory: () => [], getActiveDownloads: () => [], getIndicatorState: () => ({ active: false }) }, { bookmarks: { list: () => [] } })
   await win.loadFile(path.resolve(__dirname, '../src/renderer/index.html'))
   const shell = script => win.webContents.executeJavaScript(script, true)
   const homeId = tabs.createTab()
@@ -186,7 +214,10 @@ async function run() {
     const indexOf = label => Number(observation.split('\n').find(l => l.startsWith('[') && l.includes(label))?.match(/^\[(\d+)\]/)?.[1])
     step++
     let name = 'read_text', args = {}
-    if (step === 1) { name = 'type_text'; args = { index: indexOf('Search mail'), text: 'assignments', pressEnter: true } }
+    if (step === 1) {
+      assert(tools.some(t => t.name === 'wait_for_captcha'), 'Auto Navigate runs offer wait_for_captcha')
+      name = 'type_text'; args = { index: indexOf('Search mail'), text: 'assignments', pressEnter: true }
+    }
     if (step === 2) {
       assert(observation.includes('Results for assignments'), observation + '\n' + JSON.stringify(await inbox.executeJavaScript('keyLog')))
       name = 'click'; args = { index: indexOf('Research') }
@@ -260,6 +291,81 @@ async function run() {
   }, 'saved workflow replay')
   assert.equal(replayCalls, 3)
   console.log('PASS saved-task IPC replay and persisted completion')
+
+  tabs.createTab(origin + '/courses')
+  const courses = tabs.getActiveWebContents()
+  await until(() => !courses.isLoading(), 'courses page')
+  const coursesSnapshot = await buildDOMSnapshot(courses)
+  assert(!courses.debugger.isAttached(), 'The snapshot detaches the DevTools protocol')
+  const listed = coursesSnapshot.elements.filter(el => el.clickable)
+  assert.deepEqual(listed.map(el => el.tag + ' ' + el.text),
+    ['tr HUM430 French', 'tr CSC334 Parallel and Distributed Computing', 'div Quiz 3', 'div Open resources'], JSON.stringify(coursesSnapshot.elements))
+  assert(snapshotToText(coursesSnapshot).includes('<tr> clickable "HUM430 French"'))
+  // A hidden test window receives no OS input, so record the mouse events and check where they land.
+  const input = []
+  courses.sendInputEvent = event => input.push(event)
+  const clicked = await new ActionExecutor(courses).execute('click', { index: listed[0].index })
+  assert(clicked.success && clicked.message.includes('HUM430'), clicked.message)
+  assert.deepEqual(input.map(e => e.type), ['mouseMove', 'mouseDown', 'mouseUp'])
+  const { x, y } = input[1]
+  assert.equal(await courses.executeJavaScript(`document.elementFromPoint(${x}, ${y}).closest('tr').dataset.code`), 'HUM430')
+  delete courses.sendInputEvent
+  console.log('PASS script-clickable table rows are listed and clicked with real mouse input')
+
+  // Saved tasks pause on a CAPTCHA with an in-page prompt and resume once the user has solved it
+  const { CAPTCHA_WORLD_ID } = require('../src/main/ai/features/auto_nav/captchaGate')
+  let task = null
+  const promptShown = async () => !task.isDestroyed() && await task.executeJavaScript('Boolean(document.querySelector("[data-lightsail-captcha]"))')
+  const pressOnPrompt = button => task.executeJavaScriptInIsolatedWorld(CAPTCHA_WORLD_ID, [{ code: `window.__lightSailCaptcha.shadow.querySelector('.${button}').click()` }])
+  const badge = () => shell("document.querySelector('#agent-status-badge').textContent")
+  let captchaCalls = 0
+  global.fetch = async (url, init) => {
+    const { input: messages, tools } = JSON.parse(init.body)
+    const observation = messages.at(-1).content
+    const prior = messages.filter(m => m.type === 'function_call_output').at(-1)
+    const indexOf = label => Number(observation.split('\n').find(l => l.startsWith('[') && l.includes(label))?.match(/^\[(\d+)\]/)?.[1])
+    assert(!observation.includes('Stop task'), 'The prompt is gone before the page is observed')
+    let name = 'click', args = { index: indexOf('Sign in') }
+    captchaCalls++
+    if (captchaCalls === 1) {
+      assert(tools.some(t => t.name === 'wait_for_captcha'))
+      assert(observation.includes('Human verification: the user worked on the reCAPTCHA and pressed Continue'), observation)
+    }
+    if (captchaCalls === 2) {
+      assert(observation.includes("Tick the I'm not a robot box first."), observation)
+      name = 'done'; args = { success: false, summary: 'Sign-in is blocked: the portal requires completing its reCAPTCHA.' }
+    }
+    if (captchaCalls === 3) {
+      const output = JSON.parse(prior.output)
+      assert(output.rejected && output.message.includes('solved the reCAPTCHA'), prior.output)
+      assert(observation.includes('reCAPTCHA on this page is solved by the user'), observation)
+    }
+    if (captchaCalls === 4) {
+      assert(observation.includes('French quiz 3') && !observation.includes('Human verification'), observation)
+      name = 'done'; args = { success: true, summary: 'French quiz 3 is due Friday.' }
+    }
+    return Response.json({ output: [{ type: 'function_call', call_id: 'captcha' + captchaCalls, name, arguments: JSON.stringify(args) }] })
+  }
+  const captchaService = new AutoNavService(tabs, { getTeachExecutionSettings: async () => ({ provider: 'openai', model: 'gpt-6-luna', apiKey: 'fixture' }) }, win)
+  const captchaRun = captchaService.startWorkflow({
+    id: 'captcha', name: 'Check French Quizzes', startUrl: origin + '/captcha-login', parameters: [], guidelines: [],
+    steps: [{ action: 'task', description: 'Sign in and open the French quizzes' }]
+  }, {}, { onStarted: ({ tabId }) => { task = tabs.tabs.get(tabId).view.webContents } })
+  // 1. Paused before the model is asked anything; Continue resumes without solving
+  await until(async () => task && await promptShown(), 'CAPTCHA prompt on the login page')
+  assert.equal(captchaCalls, 0)
+  assert.equal(await badge(), 'Waiting')
+  await pressOnPrompt('continue')
+  // 2. Giving up because of the CAPTCHA re-opens the prompt; solving it resumes the run by itself
+  await until(async () => captchaCalls === 2 && await promptShown(), 'prompt after done(false) blamed the CAPTCHA')
+  assert.equal(await badge(), 'Waiting')
+  await task.executeJavaScript("document.querySelector('textarea').value = 'fixture-token'")
+  const captchaResult = await captchaRun
+  assert.equal(captchaResult.goalReached, true, captchaResult.error || captchaResult.summary)
+  assert.equal(captchaResult.totalSteps, 4)
+  assert(!await promptShown(), 'The prompt is removed when the run ends')
+  assert.equal(await shell("document.querySelector('[id$=\"-captcha-1\"]').dataset.status"), 'done')
+  console.log('PASS saved task waits for the user to solve a CAPTCHA, with an in-page prompt')
 
   tabs.createTab('src/renderer/components/ControlsScreen.html')
   const controls = tabs.getActiveWebContents()

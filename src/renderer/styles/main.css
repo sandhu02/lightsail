@@ -398,23 +398,38 @@ button { font-family: inherit; }
   .tab { flex-basis: 160px; }
 }
 
-/* ── Download indicator ── */
+/* ── Download ring: wraps the toolbar Downloads button while files are downloading ── */
 .download-indicator {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 11px;
-  height: 11px;
-  pointer-events: none;
-}
-.download-ring {
+  inset: 0;
   width: 100%;
   height: 100%;
-  border: 2px solid var(--accent);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms var(--ease);
 }
+.download-indicator circle { fill: none; stroke-width: 2; }
+.download-ring-track { stroke: var(--surface-3); }
+/* pathLength = 100: index.js sets stroke-dashoffset to the unfilled percentage */
+.download-ring-bar {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset 400ms var(--ease), stroke var(--fast);
+}
+#download.is-downloading,
+#download.download-done { color: var(--text-primary); }
+#download.is-downloading .download-indicator,
+#download.download-done .download-indicator { opacity: 1; }
+/* Size unknown: a spinning arc instead of a fill */
+#download.is-indeterminate .download-indicator { animation: spin 1.1s linear infinite; }
+#download.is-indeterminate .download-ring-bar { stroke-dasharray: 26 74; stroke-dashoffset: 0; }
+#download.is-paused .download-ring-bar { stroke: var(--text-muted); }
+#download.is-paused .download-indicator { animation-play-state: paused; }
+/* All done: a full green ring, then fade out (download-fade keeps it green while fading) */
+#download.download-done .download-ring-bar { stroke: var(--success); stroke-dashoffset: 0; }
+#download.download-done.download-fade .download-indicator { opacity: 0; }
 #reload.is-loading svg { animation: spin 850ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -460,6 +475,8 @@ button { font-family: inherit; }
 @media (prefers-reduced-motion: reduce) {
   #app .ask-ai-panel, #app.ask-ai-open .ask-ai-panel, #app #main-content { transition: none; }
   #reload.is-loading svg { animation: none; opacity: .55; }
+  #download.is-indeterminate .download-indicator { animation: none; }
+  #download .download-ring-bar { transition: none; }
 }
 
 .ask-ai-resize-handle {

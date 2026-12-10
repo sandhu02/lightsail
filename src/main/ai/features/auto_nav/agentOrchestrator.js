@@ -4,8 +4,9 @@
  */
 
 const { MAX_STEPS, AGENT_STATUS, STEP_STATUS } = require('./autoNavTypes')
-const { TOOL_DEFINITIONS } = require('./toolDefinitions')
-const { SYSTEM_PROMPT, buildStepPrompt, buildGoalPrompt } = require('./promptTemplates')
+const { TOOL_DEFINITIONS, CAPTCHA_TOOL } = require('./toolDefinitions')
+const { detectCaptcha, waitForCaptcha, mentionsCaptcha } = require('./captchaGate')
+const { SYSTEM_PROMPT, CAPTCHA_RULE, buildStepPrompt, buildGoalPrompt } = require('./promptTemplates')
 const { buildDOMSnapshot, snapshotToText, cleanupMarkers } = require('./domSnapshotBuilder')
 const { setTimeout: delay } = require('node:timers/promises')
 const { ActionExecutor, isUrlSafe } = require('./actionExecutor')
@@ -40,6 +41,83 @@ class AgentOrchestrator {
   }
 
   /**
+   * Pauses the run while the user solves a CAPTCHA in the task tab (in-page prompt, see captchaGate.js).
+   * Brings the task tab forward, flashes the window if it isn't focused and shows the pause in the panel.
+   * @param {Electron.WebContents} webContents
+   * @param {{ step: number, explicit: boolean, reason?: string }} opts - explicit: the model asked (or gave up on a CAPTCHA)
+   */
+  async _waitForHuman(webContents, { step, explicit, reason = '' }) {
+    // Automatic pauses get their own entry in the step feed; explicit ones update the tool step itself
+    const entry = explicit ? { step, tool: 'wait_for_captcha' } : { step, key: 'captcha-' + step, label: 'Paused', tool: 'captcha' }
+    const win = this.tabs.win
+    let shown = false
+    const result = await waitForCaptcha(webContents, {
+      signal: this.controller.signal,
+      task: this.taskName,
+      reason,
+      explicit,
+      onShow: () => {
+        shown = true
+        const tab = this.tabs.getTabByWebContentsId(webContents.id)
+        if (tab && this.tabs.activeTabId !== tab.id) this.tabs.switchTab(tab.id)
+        if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true)
+        this.onStatusChange({ status: AGENT_STATUS.WAITING })
+        this.onStepUpdate({
+          ...entry,
+          status: STEP_STATUS.WAITING,
+          message: 'Solve the CAPTCHA on the page. The task continues once it is solved.',
+          timestamp: Date.now()
+        })
+      }
+    })
+    if (result.outcome === 'stop') {
+      this.stopSummary = 'Task stopped from the CAPTCHA prompt.'
+      this.stop()
+    }
+    if (result.outcome === 'timeout') this.captchaTimedOut = true
+    if (shown) {
+      if (win && !win.isDestroyed()) win.flashFrame(false)
+      if (!this.aborted) this.onStatusChange({ status: AGENT_STATUS.RUNNING })
+      if (!explicit) {
+        const resumed = result.outcome === 'solved' || result.outcome === 'continued'
+        this.onStepUpdate({
+          ...entry,
+          status: resumed ? STEP_STATUS.DONE : STEP_STATUS.ERROR,
+          result: {
+            solved: 'CAPTCHA solved. Continuing the task.',
+            continued: 'You pressed Continue. Resuming the task.',
+            timeout: 'Nobody solved the CAPTCHA within 10 minutes. Continuing without it.'
+          }[result.outcome] || 'Stopped while waiting for the CAPTCHA.',
+          timestamp: Date.now()
+        })
+      }
+    }
+    return result
+  }
+
+  /** Tool result for wait_for_captcha, or for a done(success=false) that blamed a CAPTCHA (fromDone). */
+  async _captchaToolResult(webContents, step, reason, fromDone) {
+    const { outcome, label } = await this._waitForHuman(webContents, { step, explicit: true, reason })
+    const prefix = fromDone ? 'Not done: ' : ''
+    if (outcome === 'solved') {
+      return { success: true, rejected: fromDone, message: `${prefix}the user solved the ${label || 'CAPTCHA'}. Continue the task from the current page (for example, submit the form again).` }
+    }
+    if (outcome === 'continued') {
+      return { success: true, rejected: fromDone, message: `${prefix}the user completed the check and pressed Continue. Look at the page and continue the task.` }
+    }
+    if (outcome === 'timeout') return { success: false, message: 'Nobody solved the CAPTCHA within 10 minutes.' }
+    return { success: false, message: 'Stopped while waiting for the CAPTCHA.' }
+  }
+
+  /** Whether a failed finish is really a CAPTCHA the user could solve. */
+  async _captchaBlocks(webContents, summary) {
+    if (this.captchaTimedOut) return false
+    if (mentionsCaptcha(summary)) return true
+    const state = await detectCaptcha(webContents)
+    return Boolean(state?.captcha.present && !state.captcha.solved)
+  }
+
+  /**
    * Starts the autonomous navigation agent loop.
    *
    * @param {string} prompt - User's natural-language goal
@@ -49,12 +127,18 @@ class AgentOrchestrator {
    * @param {number} [opts.maxSteps]     - Overrides MAX_STEPS
    * @param {(ctx: {webContents: Electron.WebContents, step: number, executedActions: {tool: string, success: boolean}[]}) => Promise<string|null>} [opts.beforeStep]
    *        Optional hook whose returned text is appended to each step prompt
+   * @param {boolean} [opts.waitForCaptcha] - Pause for the user whenever the task tab shows an unsolved CAPTCHA
+   *        (in-page prompt), and offer the wait_for_captcha tool. Used by saved Teach Mode tasks.
    * @returns {Promise<import('./autoNavTypes').AgentResult>}
    */
   async run(prompt, opts = {}) {
     let webContents = opts.webContents || this.tabs.getActiveWebContents()
     const maxSteps = Number.isFinite(opts.maxSteps) && opts.maxSteps > 0 ? opts.maxSteps : MAX_STEPS
     const beforeStep = typeof opts.beforeStep === 'function' ? opts.beforeStep : null
+    const captchaGate = Boolean(opts.waitForCaptcha)
+    const tools = captchaGate ? [...TOOL_DEFINITIONS, CAPTCHA_TOOL] : TOOL_DEFINITIONS
+    this.taskName = String(prompt || '').slice(0, 80)
+    let captchaDoneRejections = 0
     const executedActions = []
     if (!webContents || webContents.isDestroyed()) {
       throw new Error('No active browser tab found to navigate')
@@ -103,7 +187,7 @@ class AgentOrchestrator {
     let runError = null
 
     const instructions = [
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: captchaGate ? SYSTEM_PROMPT + CAPTCHA_RULE : SYSTEM_PROMPT },
       { role: 'user', content: opts.goalPrompt || buildGoalPrompt(prompt) }
     ]
 
@@ -126,6 +210,17 @@ class AgentOrchestrator {
         }
         nextTab = null
         if (webContents.isDestroyed()) { runError = 'The task tab was closed.'; break }
+
+        // 0. A CAPTCHA on the page: pause until the user solves it (or presses Continue on the prompt)
+        let human = null
+        if (captchaGate) {
+          human = await detectCaptcha(webContents)
+          if (human?.captcha.present && !human.captcha.solved && !human.dismissed && !this.captchaTimedOut) {
+            await this._waitForHuman(webContents, { step: currentStep, explicit: false })
+            if (this.aborted) break
+            human = await detectCaptcha(webContents)
+          }
+        }
 
         // 1. Observe: Capture DOM snapshot
         let snapshot = null
@@ -165,8 +260,9 @@ class AgentOrchestrator {
           'Prepared document: ' + (executor.document?.name || 'none') + (executor.savedFiles.length ? ' (saved to Downloads: ' + executor.savedFiles.map(file => file.fileName).join(', ') + ')' : ''),
           'Working notes:\n' + (notes.join('\n') || '(empty)'),
           'Recent activity:\n' + activity.slice(-12).join('\n'),
+          describeHumanCheck(human),
           stepContent
-        ].join('\n\n')
+        ].filter(Boolean).join('\n\n')
         const conversationHistory = [...instructions, ...recentTurns.flat(), { role: 'user', content: context }]
 
         // 2. Think: Call LLM with tool definitions
@@ -209,7 +305,7 @@ class AgentOrchestrator {
           llmResponse = await generateWithTools({
             settings: executionSettings,
             messages: conversationHistory,
-            tools: TOOL_DEFINITIONS,
+            tools,
             signal: this.controller.signal
           })
         } catch (err) {
@@ -232,16 +328,26 @@ class AgentOrchestrator {
           const toolArgs = llmResponse.toolArgs || {}
           const toolCallId = llmResponse.toolCallId || `call_${Date.now()}_${stepCount}`
 
+          // Giving up because of a CAPTCHA becomes a pause for the user instead (a few times per run)
+          const doneBlockedByCaptcha = captchaGate && toolName === 'done' && toolArgs.success === false &&
+            captchaDoneRejections < 3 && await this._captchaBlocks(webContents, toolArgs.summary)
+          const captchaWait = doneBlockedByCaptcha || (captchaGate && toolName === 'wait_for_captcha')
+          const displayTool = captchaWait ? 'wait_for_captcha' : toolName
+          const displayArgs = doneBlockedByCaptcha ? { reason: toolArgs.summary } : toolArgs
+
           this.onStepUpdate({
             step: currentStep,
-            tool: toolName,
-            args: toolArgs,
+            tool: displayTool,
+            args: displayArgs,
             status: STEP_STATUS.EXECUTING,
             timestamp: Date.now()
           })
 
           let actionResult
-          if (toolName === 'open_tab' && isUrlSafe(toolArgs.url)) {
+          if (captchaWait) {
+            actionResult = await this._captchaToolResult(webContents, currentStep, displayArgs.reason, doneBlockedByCaptcha)
+            if (actionResult.rejected) captchaDoneRejections++
+          } else if (toolName === 'open_tab' && isUrlSafe(toolArgs.url)) {
             const source = this.tabs.getTabByWebContentsId(webContents.id)
             nextTab = this.tabs.createTab(toolArgs.url, Boolean(source?.isGhost), true)
             taskTabs.add(nextTab)
@@ -293,14 +399,14 @@ class AgentOrchestrator {
 
           this.onStepUpdate({
             step: currentStep,
-            tool: toolName,
-            args: toolArgs,
+            tool: displayTool,
+            args: displayArgs,
             result: resultText,
             status: isSuccess ? STEP_STATUS.DONE : STEP_STATUS.ERROR,
             timestamp: Date.now()
           })
 
-          activity.push(currentStep + '. ' + toolName + ': ' + resultText.slice(0, 250))
+          activity.push(currentStep + '. ' + displayTool + ': ' + resultText.slice(0, 250))
           if (toolName === 'done' && !actionResult.rejected) {
             goalReached = actionResult.success
             this.status = goalReached ? AGENT_STATUS.COMPLETED : AGENT_STATUS.ERROR
@@ -310,7 +416,7 @@ class AgentOrchestrator {
           }
 
           // Allow the page time to respond to user action (load, re-render, AJAX)
-          if (!['save_note', 'create_document', 'create_spreadsheet', 'save_document', 'read_text', 'wait'].includes(toolName)) {
+          if (!['save_note', 'create_document', 'create_spreadsheet', 'save_document', 'read_text', 'wait'].includes(toolName) && !captchaWait) {
             await delay(750, undefined, { signal: this.controller.signal }).catch(() => {})
           }
         } else {
@@ -330,6 +436,7 @@ class AgentOrchestrator {
 
       if (this.aborted) {
         this.status = AGENT_STATUS.STOPPED
+        if (this.stopSummary) finalSummary = this.stopSummary
       } else if (runError) {
         this.status = AGENT_STATUS.ERROR
       } else if (this.status === AGENT_STATUS.RUNNING && stepCount >= maxSteps) {
@@ -392,6 +499,19 @@ class AgentOrchestrator {
       files
     }
   }
+}
+
+/** One context line about a CAPTCHA on the page, for the model (empty when there is none). */
+function describeHumanCheck(human) {
+  const captcha = human?.captcha
+  if (!captcha?.present) return ''
+  if (captcha.solved) {
+    return `Human verification: the ${captcha.label} on this page is solved by the user. Do not touch it; continue the task (for example, submit the form).`
+  }
+  if (human.dismissed) {
+    return `Human verification: the user worked on the ${captcha.label} and pressed Continue (LightSail cannot confirm it). If the page still asks for it, call wait_for_captcha.`
+  }
+  return `Human verification: the ${captcha.label} on this page is not solved. Call wait_for_captcha before submitting the form it protects; never solve it yourself.`
 }
 
 module.exports = { AgentOrchestrator }

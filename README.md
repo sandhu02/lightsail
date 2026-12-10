@@ -1,210 +1,231 @@
 # LightSail
 
-A modular, privacy-conscious desktop browser built on Electron with vertical tabs, contextual page intelligence, and native LLM integration.
+An AI-powered desktop browser built on Electron, developed as a Final Year Project.
 
-LightSail replaces traditional horizontal tab clutter with a collapsible vertical sidebar, while embedding a context-aware AI assistant capable of analyzing, summarizing, and querying the page currently in view. Under the hood, it leverages Electron's modern `WebContentsView` architecture for isolation, smooth resizing, and secure credential handling.
+LightSail is a multi-tab Chromium browser with AI built into how you browse:
+- Ask questions about the page you're reading.
+- Have an agent carry out a task across websites.
+- Teach the browser a routine once by showing it, then replay it.
+- Search your history by asking a question in your own words.
+- Dictate into any of these by voice.
 
----
-
-## Key Features
-
-### Modern Vertical Tab Management
-- **`WebContentsView` Engine**: Built on Electron's modern view API rather than legacy webviews or deprecated BrowserView implementations.
-- **Dynamic View Resizing**: The tab viewport responds instantly to sidebar collapsing, resizing, and opening or closing side panels.
-- **Internal Tab Deduplication**: Built-in views (Controls, Profile) automatically reuse existing open instances instead of creating duplicate tabs.
-- **Tab Lifecycle**: Native event handling for favicons, titles, page navigation, history tracking, and back/forward state.
-
-### Contextual "Ask AI" Assistant
-- **In-Browser Side Panel**: Triggerable from the top toolbar, opening a dedicated side panel alongside the active webpage.
-- **Page Context Extraction**: Safely extracts the current document title, URL, active text selection (up to 1,200 characters), and sanitized page content (up to 12,000 characters) to ground model answers in real-time context.
-- **Multi-Provider Support**: Choose between Google Gemini, OpenAI, or a self-hosted custom chat endpoint.
-- **Zero-Storage Keys in Renderer**: API keys are saved exclusively in the operating system's native credential store via `keytar` (Windows Credential Manager, macOS Keychain, or Linux Secret Service) and are never exposed to renderer scripts.
-
-### Native Download Manager
-- **Session Interception**: Hooks directly into Electron's `will-download` session handler.
-- **Real-Time Transfer Metrics**: Tracks received bytes, total size, percentage progress, transfer status, and active download counts.
-- **Transfer Controls**: Pause, resume, and cancel active downloads on demand.
-- **Persistent Download History**: Automatically records completed downloads to `~/.lightSail/downloads.json` with one-click "Show in folder" actions.
-- **Toolbar Indicator**: Shows a live progress indicator in the navigation bar whenever transfers are active.
-
-### Internal Controls & Customization
-- **Centralized Controls Screen**: Access browsing history, download transfers, wallpapers, startup modes, default search engines, bookmarks, and developer tools in a unified interface.
-- **Home Screen & Wallpapers**: Clean new tab landing page with Google search and selectable background themes (Wheat, Jet, Bliss, or custom local image files).
-- **Search Auto-Detection**: Omnibox search algorithm that detects full URLs, localhost/IP destinations, domain names, and fallback search queries.
-- **Context Menus & DevTools**: Right-click context menus with navigation shortcuts, clipboard actions, and element inspection, plus toggles for internal debugging.
-
-### Account & Profile Integration
-- **OAuth Authentication**: Google OAuth flow integrated via a dedicated authentication window.
-- **Local Profile Sync**: Persists user session details and profile metadata to personalize the browser experience.
+API keys stay in the operating system's keychain. Ghost tabs leave no history. History is indexed on your own computer.
 
 ---
 
-## Architecture Overview
+## Features
+
+### Browser
+- **Tabs in the title bar**: a frameless window with tabs in the title bar and a toolbar below them. Each tab is an isolated `WebContentsView`.
+- **Smart address bar**: tells URLs, localhost and IP addresses, bare domains and search queries apart. The default search engine is configurable.
+- **Ghost Mode**: private tabs in their own in-memory session. They have no shared cookies or logins, are never recorded in history, and their storage is wiped when the tab closes.
+- **Home screen**: search box, wallpapers (built-in or a local image), a bookmarks rail, and shortcuts to History and Tasks.
+- **Library**: History (pages, searches and downloads), Bookmarks (☆ in the toolbar) and a download manager with pause, resume and cancel.
+- **Light, dark or system theme**, shared by the shell and all internal pages.
+
+### Ask AI
+- A side panel that answers questions about the current page. It uses the page's title, URL, your selected text and the cleaned-up page content.
+- Answers can be exported as **Word (.docx)** or **Excel (.xlsx)** files.
+
+### Auto Navigate
+- An autonomous agent that clicks, types, scrolls, reads and switches tabs to complete a goal you describe, with up to 150 actions per run.
+- It keeps working notes across pages. It can also build Word documents and Excel workbooks, then attach them to upload fields or paste them into web editors.
+- It works in your signed-in session, for example in Gmail, Google Docs and Sheets, or Word for the web. **Stop** cancels the run immediately, even during an AI request.
+
+### Teach Mode
+- **Record**: show LightSail a task once. It captures your clicks and typing plus screenshots, and optionally your **voice narration** and device audio. Device audio works on Windows only.
+- **Analyze**: an AI model turns the recording into a reusable task with ordered steps, editable parameters and general guidelines. Steps that depend on the run, such as "open the newest unread email", are chosen fresh each time.
+- **Upload instead**: you can upload a screen recording rather than recording live.
+- **Review and run**: check and save tasks on the **Tasks** screen, then run them again whenever you need.
+
+### Smart History (local RAG)
+- **Ask in plain language**, for example:
+  - "What did I download on Dec 23?"
+  - "That supercar article"
+  - "Summarize what I read today about EV batteries"
+- **On-device index**: page titles and the readable text of pages you visit are indexed on your computer. The embedding model is `all-MiniLM-L6-v2`, run with ONNX Runtime in a background process.
+- **Hybrid ranking**: results are ranked by meaning plus keyword match, so they match what you mean, not only the exact words.
+- **Detailed answers**: questions like "summarize", "compare" or "what did it say" get structured answers. Each fact cites the page it came from ([1], [2]), and you can click a citation to open that page.
+- **Privacy**:
+  - Saved page text stays on your computer.
+  - Only the passages relevant to a question are sent to your AI provider when it writes the answer.
+  - Sign-in, mail and payment pages, pages with a password field, and Ghost tabs are never saved.
+  - Turn off **Remember page text** on the History screen to stop saving page text and delete what was saved.
+
+### Voice input
+- Dictate into the Ask AI panel, the Home search and Smart History.
+- Audio is recorded locally with `MediaRecorder` and transcribed by Gemini or OpenAI. You choose which one in the settings.
+
+---
+
+## Architecture
 
 ```
-                      +---------------------------------------+
-                      |           Electron Main               |
-                      |   (main.js, TabsManager, IPC, etc.)   |
-                      +-------------------+-------------------+
-                                          |
-                   +----------------------+----------------------+
-                   |                                             |
-                   v                                             v
-        +---------------------+                       +---------------------+
-        |  Main Shell Window  |                       |  WebContentsView    |
-        |  (Sidebar, Toolbar, |                       |  Tab Views          |
-        |   Ask AI Panel)     |                       |  (Web Content &     |
-        |                     |                       |   Internal Screens) |
-        |  Preload:           |                       |  Preload:           |
-        |  preload.js         |                       |  viewPreload.js     |
-        +----------+----------+                       +----------+----------+
-                   |                                             |
-                   | IPC (tab, layout, ai, auth)                 | Restricted IPC
-                   +----------------------+----------------------+
-                                          |
-                      +-------------------+-------------------+
-                      |             AI Subsystem              |
-                      |  - AISettingsService (keytar)         |
-                      |  - LLM Gateway (Gemini / OpenAI)      |
-                      |  - Custom Chat Provider (REST API)    |
-                      +---------------------------------------+
+                   +------------------------------------------------+
+                   |                 Electron main                   |
+                   |  main.js · TabsManager · ipcHandlers            |
+                   |  History / Bookmark / Download managers         |
+                   |  AI features: ask_ai · auto_nav · teach_mode ·  |
+                   |  history_search · documents                     |
+                   +-----+-----------------------+-----------------+--+
+                         |                       |                 |
+              IPC (contextBridge)        IPC (restricted)    utilityProcess
+                         |                       |                 |
+          +--------------v------+   +------------v--------+   +----v-------------------+
+          |  Shell window       |   |  Tab views          |   |  History index worker  |
+          |  index.html         |   |  (WebContentsView)  |   |  page store · local    |
+          |  tabs, toolbar,     |   |  web pages +        |   |  embeddings · hybrid   |
+          |  Ask AI panel,      |   |  internal screens   |   |  retrieval             |
+          |  Teach bar          |   |  viewPreload.js     |   +------------------------+
+          |  preload.js         |   +---------------------+
+          +---------------------+
+                         |
+            +------------v-------------------------------+
+            |  LLM gateway → Gemini · OpenAI · Custom    |
+            +--------------------------------------------+
 ```
 
-### Security & Process Isolation
-1. **Context Isolation**: Enabled on all windows and web views with `nodeIntegration: false`.
-2. **Preload Separation**: The shell window uses `preload.js` with access to window layout controls and AI interaction, while browsing tabs execute behind `viewPreload.js`.
-3. **Internal Origin Guards**: Sensitive APIs (accessing saved AI settings, clearing histories, or querying native download states) verify that callers are internal `file://` resources before executing. External web content loaded in a tab has no access to sensitive IPC bridges.
-4. **OS-Level Credential Protection**: API keys are securely persisted in system keychains using `keytar` rather than plaintext configuration files or web storage.
+### Security
+- **Isolation**: `contextIsolation: true` and `nodeIntegration: false` everywhere. Renderers only use APIs bridged by the preloads.
+- **Restricted handlers**: sensitive IPC (AI settings, history, bookmarks, Teach Mode, saved tasks) only answers internal `file://` pages. Websites loaded in a tab get none of these bridges.
+- **Keys**: API keys are stored with `keytar` in Windows Credential Manager, macOS Keychain or Linux Secret Service. They are never kept in `electron-store`, `localStorage` or plain files.
+- **Masked inputs**: Teach Mode masks password and one-time-code inputs while recording and never saves them.
 
 ---
 
-## Project Structure
+## Project structure
 
 ```
 lightSail/
 ├── assets/
-│   ├── icons/             # SVGs for toolbar, navigation, and sidebar
-│   └── images/            # Default wallpapers, logos, and avatars
+│   ├── fonts/                 # Aeonik (DM Sans is the fallback)
+│   ├── icons/                 # Toolbar and brand icons
+│   └── images/                # Logo, wallpapers, avatars
+├── scripts/
+│   └── workflow-smoke.js      # Regression test (npm test)
 ├── src/
-│   ├── ai/                # High-level AI architecture and orchestration specs
-│   ├── config/            # Network endpoints and service ports (url.js)
-│   ├── main/              # Electron main process
-│   │   ├── ai/            # Gateways, secret storage (keytar), and LLM providers
-│   │   ├── menus/         # Native application and context menus
-│   │   ├── DownloadManager.js # Download listener and history persistence
-│   │   ├── TabsManager.js     # WebContentsView lifecycle and geometry manager
-│   │   ├── ipcHandlers.js     # Inter-process communication registry
-│   │   └── main.js            # Application entrypoint
+│   ├── config/url.js          # Backend endpoints (auth, custom chat)
+│   ├── main/                  # Electron main process
+│   │   ├── main.js            # Entry point: windows, permissions, startup
+│   │   ├── TabsManager.js     # Tab views, layout, history recording, page capture
+│   │   ├── ipcHandlers.js     # All IPC channels
+│   │   ├── HistoryManager.js / BookmarkManager.js / DownloadManager.js
+│   │   ├── menus/             # Application and context menus
+│   │   └── ai/
+│   │       ├── core/          # LLM gateway (text + tool calling)
+│   │       ├── providers/     # Gemini, OpenAI, custom chat
+│   │       ├── settings/      # Provider catalog, settings store, keychain secrets
+│   │       └── features/
+│   │           ├── ask_ai/          # Page Q&A
+│   │           ├── auto_nav/        # Autonomous agent: orchestrator, tools, DOM snapshots
+│   │           ├── teach_mode/      # Recording, analysis, saved tasks, replay
+│   │           ├── history_search/  # Smart History + local RAG index (utility process)
+│   │           └── documents/       # Word / Excel builders
 │   ├── preload/
-│   │   ├── preload.js     # Bridge for main browser shell
-│   │   └── viewPreload.js # Bridge for tab WebContentsViews
-│   ├── renderer/          # User interface
-│   │   ├── components/    # HomeScreen, ControlsScreen, ProfileScreen
-│   │   ├── scripts/       # UI controllers, settings managers, and renderers
-│   │   ├── styles/        # CSS stylesheets for core UI and internal screens
-│   │   └── index.html     # Main browser window shell
-│   └── utils/             # URL parsing, timestamp formatting, internal page guards
-├── architecture.md        # Comprehensive system architectural blueprint
-├── package.json
-└── README.md
+│   │   ├── preload.js         # Bridge for the shell window
+│   │   └── viewPreload.js     # Bridge for tab views (internal pages get more)
+│   ├── renderer/
+│   │   ├── index.html         # Browser shell
+│   │   ├── components/        # Home, Controls, History, Bookmarks, Tasks, Profile screens
+│   │   ├── scripts/           # UI logic, voice input, Teach Mode bar, theme
+│   │   ├── ai/features/       # Ask AI and Auto Navigate panel clients
+│   │   └── styles/            # theme.css tokens, main.css, per-screen styles
+│   └── utils/                 # Address-bar parsing, formatting helpers
+├── CLAUDE.md                  # Developer notes: IPC channels, conventions, gotchas
+├── architecture.md
+└── package.json
 ```
 
 ---
 
-## Getting Started
+## Getting started
 
 ### Prerequisites
-- **Node.js**: `v18.0.0` or higher
-- **npm**: `v9.0.0` or higher
-- **Platform Build Tools** (required to compile native modules like `keytar`):
-  - **Windows**: Visual Studio C++ Build Tools or Windows SDK (automatically available via standard Visual Studio installation).
-  - **macOS**: Xcode Command Line Tools (`xcode-select --install`).
-  - **Linux**: `libsecret-1-dev`, `python3`, and standard build essentials (`build-essential`).
+- **Node.js 20 or newer** and npm.
+- **Build tools**, only needed if `keytar` has no prebuilt binary for your platform:
+  - **Windows**: Visual Studio C++ Build Tools
+  - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
+  - **Linux**: `build-essential`, `python3` and `libsecret-1-dev`
 
-### Installation
+### Install and run
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/sandhu02/LightSail.git
-   cd LightSail
-   ```
-
-2. **Install dependencies**:
-   ```bash
-   npm install
-   ```
-
-3. **Start the application in development mode**:
-   ```bash
-   npm start
-   ```
-
----
-
-## Configuring AI Providers
-
-LightSail comes configured to work with either external model APIs or your own custom chat server.
-
-1. Launch LightSail and open **Controls** by clicking the sliders icon in the bottom-left corner of the sidebar (or navigate to `Controls`).
-2. Select **AI Settings** from the navigation menu.
-3. Choose your provider:
-   - **Gemini**: Supported models include `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini-2.0-flash`, and `gemini-1.5-flash`.
-   - **OpenAI**: Supported models include `gpt-4.1-mini`, `gpt-4.1`, `gpt-4o-mini`, and `gpt-4o`.
-   - **Custom**: Connects to the HTTP query endpoint defined in `src/config/url.js`.
-4. Paste your API key and click **Save**. The key is stored in your OS keychain via `keytar` and is immediately active for in-page queries through the **Ask AI** panel.
-
-To modify network endpoints for custom authentication or chat services, edit `src/config/url.js`:
-```javascript
-BASE_URL = 'http://localhost' // or your backend server host
-AUTH_PORT = 8080
-CHAT_PORT = 8000
+```bash
+git clone https://github.com/sandhu02/LightSail.git
+cd LightSail
+npm install
+npm start
 ```
 
+Electron loads files directly from `src/`, so there is no build step.
+
+On first launch, Smart History downloads its embedding model once (about 23 MB, from the Hugging Face hub). If you're offline, history search still works by keyword and the model loads later. To ship the model with the app instead, place it in `assets/models/Xenova/all-MiniLM-L6-v2/`. That folder is git-ignored.
+
+### Tests
+
+```bash
+npm test
+```
+
+This runs an isolated Electron regression test against local fixture pages, synthetic audio and scripted AI responses. It needs no API keys and no network. It covers:
+- the shell UI
+- Teach Mode recording and replay
+- an Auto Navigate run
+- the Controls settings
+- Smart History page capture and cited answers
+
 ---
 
-## Development & Roadmap
+## Configuring AI
 
-LightSail is structured in incremental phases:
+Open **Controls → AI Settings**:
 
-- [x] **Phase 1: Core Browser & UI Foundation**
-  - Modern `WebContentsView` tab controller.
-  - Collapsible vertical navigation sidebar.
-  - Smart address bar with input classification.
-  - Native download manager with status tracking and history.
-  - Controls dashboard for appearance, history, and search engine selection.
-  - Ask AI panel with DOM context gathering and multi-model gateway.
-  - Secure credential storage using `keytar`.
-- [ ] **Phase 2: Browser Automation & Tool Execution**
-  - Playwright / Selenium driver integration inside `src/automation`.
-  - Automated action playback and web scraping pipeline.
-- [ ] **Phase 3: Agentic Intelligence & MCP**
-  - Model Context Protocol (MCP) server and client integration (`src/mcp`).
-  - Tool execution registry for filesystem, tabs, and automation tasks.
-  - Retrieval-Augmented Generation (RAG) vector memory across visited pages (`src/rag`).
+| Setting | Providers | Default |
+|---|---|---|
+| Main AI (Ask AI, Auto Navigate, Smart History) | Gemini, OpenAI, Custom | Gemini `gemini-2.5-flash` (OpenAI: `gpt-6-luna`) |
+| Teach Mode (analysis and replay) | OpenAI, Gemini | OpenAI `gpt-6-luna` |
+| Voice transcription | Gemini, OpenAI | Gemini `gemini-3.5-transcribe` |
+
+- Paste a key and click **Save**. Each provider has one key, shared by the features that use that provider.
+- Smart History uses the main provider if it's Gemini or OpenAI. Otherwise it uses any saved Gemini or OpenAI key. With no key at all, it still finds and ranks results, but gives no written answer.
+- **Custom** sends questions to your own chat backend. Set its address in `src/config/url.js` (`BASE_URL`; Google sign-in uses `AUTH_URL`).
+
+---
+
+## Where data is stored
+
+| Data | Location |
+|---|---|
+| History, bookmarks, saved tasks, settings | `electron-store` JSON files in Electron's `userData` folder |
+| Smart History index (page text + embeddings) | `userData/history-index/` |
+| Embedding model | `userData/models/` |
+| Download history | `~/.lightSail/downloads.json` |
+| API keys | OS keychain, via `keytar` |
+| Generated Word/Excel files | Your Downloads folder |
+
+---
+
+## Roadmap
+
+- [x] Core browser: tabs, address bar, downloads, Controls, themes, Ghost Mode
+- [x] Ask AI with Gemini, OpenAI and Custom providers, plus keychain storage
+- [x] Auto Navigate agent with research notes and Word/Excel output
+- [x] Teach Mode: record with narration, analyze, save and replay tasks
+- [x] Library: History, Bookmarks and Smart History with a local RAG index
+- [x] Voice input across the browser
+- [ ] Model Context Protocol (MCP) integration for external tools
+- [ ] Packaged installers (electron-builder, with ONNX Runtime unpacked from the asar archive)
 
 ---
 
 ## Contributing
 
-Contributions, bug reports, and suggestions are welcome.
-
-1. Fork the repository.
-2. Create a feature branch:
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
-3. Commit your changes:
-   ```bash
-   git commit -m "Add descriptive commit message"
-   ```
-4. Push to your branch:
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-5. Open a Pull Request explaining the problem solved and changes introduced.
+1. Fork the repository and create a branch: `git checkout -b feature/your-feature`.
+2. Read `CLAUDE.md` for the IPC map, conventions and common gotchas.
+3. Run `npm test` before opening a pull request.
+4. Open a pull request that explains the problem and the change.
 
 ---
 
 ## License
 
-This project is licensed under the ISC License.
+ISC

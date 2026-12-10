@@ -102,6 +102,9 @@
 .agent-status-badge.status-stopped,
 .agent-status-badge.status-max_steps_reached { color: var(--warning); background: var(--warning-soft); }
 .agent-status-badge.status-error { color: var(--danger); background: var(--danger-soft); }
+/* Paused for the user (CAPTCHA) */
+.agent-status-badge.status-waiting { color: var(--warning); background: var(--warning-soft); }
+.agent-status-badge.status-waiting::before { animation: pulse-dot 1.2s ease-in-out infinite; }
 
 @keyframes pulse-dot { 50% { opacity: 0.35; } }
 
@@ -133,6 +136,9 @@
 .agent-step[data-status="thinking"]::before { background: var(--c-tertiary); }
 .agent-step[data-status="error"]::before { background: var(--c-brand); }
 .agent-step[data-status="error"] { background: var(--danger-soft); }
+.agent-step[data-status="waiting"]::before { background: var(--warning); }
+.agent-step[data-status="waiting"] { background: var(--warning-soft); }
+.agent-step[data-status="waiting"] .step-detail { color: var(--text-primary); }
 
 @keyframes step-in {
   from { opacity: 0; transform: translateY(6px); }
@@ -175,6 +181,18 @@
 .step-done-icon { color: var(--success); }
 .step-thinking-icon { color: var(--ghost); }
 .step-error-icon { color: var(--danger); }
+.step-waiting-icon {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step-waiting-icon,
+  .agent-status-badge.status-waiting::before { animation: none; }
+}
 
 .step-detail {
   color: var(--text-secondary);

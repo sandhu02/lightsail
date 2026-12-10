@@ -84,7 +84,10 @@ class AutoNavService {
     const orchestrator = this._beginRun()
     try {
       orchestrator.executionSettings = await this._getAutoNavSettings()
-      return await orchestrator.run(prompt.trim(), { webContents: activeWebContents })
+      return await orchestrator.run(prompt.trim(), {
+        webContents: activeWebContents,
+        waitForCaptcha: true // pause for the user on CAPTCHAs (in-page prompt) instead of failing
+      })
     } finally {
       this.isRunning = false
       this.currentOrchestrator = null
@@ -140,7 +143,8 @@ class AutoNavService {
         webContents,
         goalPrompt: plan.goalPrompt,
         maxSteps: plan.maxSteps,
-        beforeStep: plan.beforeStep
+        beforeStep: plan.beforeStep,
+        waitForCaptcha: true // pause for the user on CAPTCHAs (in-page prompt) instead of failing
       })
       return { ...result, tabId }
     } finally {

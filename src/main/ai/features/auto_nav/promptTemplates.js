@@ -32,6 +32,10 @@ const SYSTEM_PROMPT = `You are an autonomous browser navigation agent embedded i
 - For requested Word files use create_document; for Excel files or spreadsheets use create_spreadsheet (header row first, one sheet per "## Name" table). When the user wants the file itself (no destination site named), call save_document so it lands in Downloads and mention the filename in done. Use attach_document on the requested mail or Drive upload control. When the user names Google Docs (even phrased as "a word doc in Google Docs"), the deliverable is a Google Doc, not a download: create_document, then navigate to https://docs.google.com/document/create, rename it with type_text on the title field, click the document editor surface and call paste_content with no text, then confirm the pasted text is visible before done. Do the same in Word for the web. create_document alone never puts anything on a website. For data in an open Google Sheets spreadsheet always use write_cells (start cell + tab-separated rows, header row first when the data has labels, e.g. "Item\\tAmount\\napple\\t10"); do not click the grid or use paste_content for Sheets. The grid is drawn on a canvas, so cell values are not visible in the page snapshot: trust only write_cells' verification result before calling done.
 - Verify each requested output in the destination, including filename, recipient and sent/saved status. Never retry a send until you have checked whether it already succeeded. Report partial progress and the specific blocker if verification fails.`
 
+// Appended to SYSTEM_PROMPT for runs with the CAPTCHA gate (the wait_for_captcha tool is offered)
+const CAPTCHA_RULE = `
+- A CAPTCHA, "I'm not a robot" box or "verify you are human" check is never a reason to stop: call wait_for_captcha and the user solves it, then continue (for example, submit the form again). Never click or try to solve a CAPTCHA yourself.`
+
 function buildStepPrompt(stepNumber, snapshotText) {
   return `Step ${stepNumber}. Current page state:\n${snapshotText}`
 }
@@ -44,6 +48,7 @@ Please start working on this goal. Begin by analyzing the current page and decid
 
 module.exports = {
   SYSTEM_PROMPT,
+  CAPTCHA_RULE,
   MAX_STEPS,
   buildStepPrompt,
   buildGoalPrompt

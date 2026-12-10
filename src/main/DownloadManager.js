@@ -1,31 +1,24 @@
-const { session, shell, dialog, BrowserWindow } = require('electron')
+const { session, shell } = require('electron')
 const path = require('path')
 const fs = require('fs')
+const { broadcastToInternal } = require('./HistoryManager')
 
 class DownloadManager {
   constructor(win = null) {
     this.win = win
-    this.downloads = new Map() // downloadId -> { item, state }
+    this.downloads = new Map() // downloadId -> { item, info }
     this.history = [] // completed downloads
-    this.activeDownloads = 0
+    // Bytes of downloads that finished while others were still running, so the toolbar
+    // ring keeps counting them and never jumps backwards. Reset when the ring goes idle.
+    this.batchDoneBytes = 0
 
     this.setupDownloadHandling()
     this.loadHistory()
   }
 
+  // Shells (toolbar ring) and internal pages (History → Downloads); never web pages
   _broadcast(channel, data) {
-    if (this.win && !this.win.isDestroyed()) {
-      try {
-        this.win.webContents.send(channel, data)
-      } catch (_) {}
-    }
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win !== this.win && !win.isDestroyed()) {
-        try {
-          win.webContents.send(channel, data)
-        } catch (_) {}
-      }
-    }
+    broadcastToInternal(channel, data)
   }
 
   setupDownloadHandling() {
@@ -44,7 +37,6 @@ class DownloadManager {
       }
 
       this.downloads.set(downloadId, { item, info: downloadInfo })
-      this.activeDownloads++
 
       // Set save path
       const downloadsDir = path.join(require('os').homedir(), 'Downloads')
@@ -58,6 +50,7 @@ class DownloadManager {
 
       item.on('updated', (event, state) => {
         downloadInfo.receivedBytes = item.getReceivedBytes()
+        downloadInfo.totalBytes = item.getTotalBytes()
         downloadInfo.state = state
 
         if (state === 'progressing') {
@@ -74,14 +67,15 @@ class DownloadManager {
           totalBytes: downloadInfo.totalBytes,
           state: downloadInfo.state
         })
+        this.updateToolbarIndicator()
       })
 
       item.once('done', (event, state) => {
         downloadInfo.state = state
         downloadInfo.endTime = Date.now()
 
-        this.activeDownloads--
         this.downloads.delete(downloadId)
+        if (state === 'completed') this.batchDoneBytes += item.getReceivedBytes()
 
         if (state === 'completed') {
           this.addToHistory(downloadInfo)
@@ -94,16 +88,40 @@ class DownloadManager {
           savePath: downloadInfo.savePath
         })
 
-        this.updateToolbarIndicator()
+        this.updateToolbarIndicator(state)
+        if (this.downloads.size === 0) this.batchDoneBytes = 0
       })
     })
   }
 
-  updateToolbarIndicator() {
-    this._broadcast('download:indicator', {
-      active: this.activeDownloads > 0,
-      count: this.activeDownloads
-    })
+  /**
+   * Overall state for the toolbar ring. progress is 0–1 across every running download
+   * (plus any that finished in the same batch), or null while some size is unknown.
+   */
+  getIndicatorState() {
+    const active = this.getActiveDownloads()
+    let receivedBytes = this.batchDoneBytes
+    let totalBytes = this.batchDoneBytes
+    let sizeKnown = true
+    for (const d of active) {
+      receivedBytes += d.receivedBytes || 0
+      if (d.totalBytes > 0) totalBytes += d.totalBytes
+      else sizeKnown = false
+    }
+    return {
+      active: active.length > 0,
+      count: active.length,
+      receivedBytes,
+      totalBytes,
+      progress: active.length > 0 && sizeKnown ? Math.min(1, receivedBytes / totalBytes) : null,
+      // An interrupted download is stalled until it resumes: show it like a paused one
+      paused: active.length > 0 && active.every(d => d.state === 'paused' || d.state === 'interrupted')
+    }
+  }
+
+  /** `finished` is the final state of the download that just ended (completed|cancelled|interrupted). */
+  updateToolbarIndicator(finished = null) {
+    this._broadcast('download:indicator', { ...this.getIndicatorState(), finished })
   }
 
   addToHistory(downloadInfo) {

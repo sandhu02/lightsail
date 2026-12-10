@@ -86,5 +86,7 @@ contextBridge.exposeInMainWorld('bookmarks', {
 
 contextBridge.exposeInMainWorld('electronAPI', {
   transcribeAudio: (payload) => ipcRenderer.invoke('voice:transcribe', payload),
+  // Overall download progress for the toolbar ring (same shape as `download:indicator`)
+  getDownloadStatus: () => ipcRenderer.invoke('downloads:status'),
   on: (channel, cb) => ipcRenderer.on(channel, (_, data) => cb(data))
 })

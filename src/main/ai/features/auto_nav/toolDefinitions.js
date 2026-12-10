@@ -245,4 +245,9 @@ const TOOL_DEFINITIONS = [
   }
 ]
 
-module.exports = { TOOL_DEFINITIONS }
+// Offered only to runs with the CAPTCHA gate (saved Teach Mode tasks).
+const CAPTCHA_TOOL = tool('wait_for_captcha',
+  'Pause and ask the user to solve a CAPTCHA, "I\'m not a robot" box or "verify you are human" check on the current page. Returns once the user has finished. Never click or try to solve a CAPTCHA yourself.',
+  { reason: { type: 'string', description: 'One short sentence for the user, e.g. "Sign-in needs the I\'m not a robot box ticked."' } })
+
+module.exports = { TOOL_DEFINITIONS, CAPTCHA_TOOL }

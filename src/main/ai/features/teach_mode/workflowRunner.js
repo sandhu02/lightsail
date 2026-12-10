@@ -62,7 +62,7 @@ function buildWorkflowGoalPrompt(workflow, steps) {
   return `Perform this saved task that the user taught the browser. Follow the plan in order, but think about each step: it describes intent, not a fixed click path.
 The user demonstrated the task once with example data. Pages now show current data: emails, search results, items and their contents differ from the teaching session. Pick every run-dependent item by the step's rule on the current page (for example, the newest unread matching email), never by what was opened while teaching.
 Derive search queries, research, summaries, subjects, bodies and documents from what you find on this run. For each outcome, take the browser actions needed to reach and verify it. Preserve the user's topic, recipients, formatting and destinations. If a step would submit a payment, send a message, or delete data, do it only because it is an explicit plan step.
-If the task cannot be completed (login required, CAPTCHA, missing element, or nothing matches a step's rule), call done with success=false and explain briefly.
+If the task cannot be completed (login required, missing element, or nothing matches a step's rule), call done with success=false and explain briefly.
 
 Task: ${workflow.name}
 ${workflow.description ? `About: ${workflow.description}\n` : ''}${guidelines.length ? `Rules for every run:\n${guidelines.map(g => `- ${g}`).join('\n')}\n` : ''}The browser tab has already been opened at ${workflow.startUrl} (if step 1 only opens that page, it is already done).
