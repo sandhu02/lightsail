@@ -95,16 +95,26 @@
     return frag
   }
 
+  const SECRET_BADGES = { password: 'Saved password, filled by LightSail', code: 'You enter the code' }
+
   /** Step text plus, for steps decided on each run, the rule the AI will use. */
   function stepBody(step, labels) {
     return el('span', { class: 'step-text' },
       withParamChips(step.description, labels),
+      step.secret ? el('span', { class: 'step-rule' }, el('span', { class: 'step-badge secret', text: SECRET_BADGES[step.secret] })) : null,
       step.dynamic ? el('span', { class: 'step-rule' },
         el('span', { class: 'step-badge', text: 'Decided each run' }),
         step.selectionRule ? withParamChips(step.selectionRule, labels) : null
       ) : null,
       step.output ? el('span', { class: 'step-output', text: `Keeps: ${step.output}` }) : null
     )
+  }
+
+  const siteOf = origin => String(origin || '').replace(/^https?:\/\//, '')
+
+  /** "user@example.com on example.com" (or just the site when no username was typed). */
+  function signInLabel(signIn) {
+    return signIn.username ? `${signIn.username} on ${siteOf(signIn.origin)}` : siteOf(signIn.origin)
   }
 
   function guidelinesSection(guidelines) {
@@ -192,6 +202,8 @@
     const metaParts = [`${task.stepCount} step${task.stepCount === 1 ? '' : 's'}`]
     if (task.siteHost) metaParts.push(task.siteHost.replace(/^www\./, ''))
     if (inputs) metaParts.push(`${inputs} input${inputs === 1 ? '' : 's'}`)
+    const signIns = task.signIns || []
+    if (signIns.length) metaParts.push(signIns.length === 1 ? 'saved sign-in' : `${signIns.length} saved sign-ins`)
 
     const card = el('article', { class: `task-card${running ? ' is-running' : ''}` },
       titleRow,
@@ -228,6 +240,11 @@
       card.appendChild(el('div', { class: 'task-menu', role: 'menu', onclick: (e) => e.stopPropagation() },
         el('button', { role: 'menuitem', onclick: () => { ui.menuId = null; ui.renamingId = task.id; renderTasks() } }, 'Rename'),
         el('button', { role: 'menuitem', onclick: () => { ui.menuId = null; renderTasks(); showSteps(task.id) } }, 'View steps'),
+        signIns.map(s => el('button', {
+          role: 'menuitem',
+          title: `Delete the saved password for ${signInLabel(s)}`,
+          onclick: () => { ui.menuId = null; forgetSignIn(task, s) }
+        }, signIns.length === 1 ? 'Forget saved sign-in' : `Forget sign-in for ${siteOf(s.origin)}`)),
         el('button', { role: 'menuitem', class: 'danger', onclick: () => { ui.menuId = null; ui.confirmDeleteId = task.id; renderTasks() } }, 'Delete')
       ))
     }
@@ -304,6 +321,12 @@
     await window.workflows.stop()
   }
 
+  async function forgetSignIn(task, signIn) {
+    const res = await window.workflows.forgetSignIn(task.id, signIn.origin)
+    if (res?.ok === false) toast(res.error, true)
+    else toast(`Forgot the saved password for ${siteOf(signIn.origin)}. The task will ask you to sign in.`)
+  }
+
   async function deleteTask(id) {
     ui.confirmDeleteId = null
     const res = await window.workflows.remove(id)
@@ -317,14 +340,17 @@
     if (!wf) { toast('Task not found.', true); return }
     const labels = Object.fromEntries((wf.parameters || []).map(p => [p.key, p.label]))
     stepsTitle.textContent = wf.name
-    stepsBody.replaceChildren(
+    stepsBody.replaceChildren(...[ // absent sections are null: replaceChildren would print "null"
       el('p', { class: 'task-meta', text: `Starts at ${wf.startUrl}` }),
+      (wf.signIns || []).length ? el('section', {},
+        el('h3', { class: 'section-title', text: 'Saved sign-in' }),
+        el('ul', { class: 'guideline-list' }, wf.signIns.map(s => el('li', { text: `${signInLabel(s)} (password in your system keychain)` })))) : null,
       guidelinesSection(wf.guidelines),
       el('ol', { class: 'step-list' }, wf.steps.map((s, i) => el('li', { class: 'step-item' },
         el('span', { class: 'step-num', text: String(i + 1) }),
         stepBody(s, labels)
       )))
-    )
+    ].filter(Boolean))
     stepsOverlay.hidden = false
   }
 
@@ -416,6 +442,23 @@
         }))
       : null
 
+    // Passwords typed while teaching: saved to the system keychain unless unticked
+    const signInBoxes = {}
+    const signInSection = (wf.signIns || []).length
+      ? el('section', {},
+        el('h3', { class: 'section-title', text: 'Sign-in' }),
+        wf.signIns.map(s => {
+          const id = `signin-${s.origin.replace(/[^a-z0-9]+/gi, '-')}`
+          const box = el('input', { type: 'checkbox', id, checked: true })
+          signInBoxes[s.origin] = box
+          return el('label', { class: 'signin-row', for: id },
+            box,
+            el('span', { class: 'signin-text' },
+              el('span', { text: `Save the password for ${signInLabel(s)}` }),
+              el('span', { class: 'hint', text: 'LightSail signs in for you on future runs. The password stays in your system keychain and is never sent to the AI.' })))
+        }))
+      : null
+
     const stepList = el('ol', { class: 'step-list' })
     const renderSteps = () => {
       const remaining = wf.steps.filter(s => !ui.removedSteps.has(s.id))
@@ -434,7 +477,7 @@
     const stepTitle = el('h3', { class: 'section-title' })
     renderSteps()
 
-    draftBody.replaceChildren(
+    draftBody.replaceChildren(...[ // absent sections are null: replaceChildren would print "null"
       el('div', { class: 'draft-top' },
         draft.thumbnail ? el('img', { class: 'draft-thumb', src: draft.thumbnail, alt: 'Screenshot from the recording' }) : null,
         el('div', { class: 'draft-fields' },
@@ -444,9 +487,10 @@
         )
       ),
       paramSection,
+      signInSection,
       guidelinesSection(wf.guidelines),
       el('section', {}, stepTitle, stepList)
-    )
+    ].filter(Boolean))
 
     const save = async () => {
       const name = nameInput.value.trim()
@@ -465,11 +509,14 @@
           label: paramInputs[p.key]?.labelInput.value.trim() || p.label,
           defaultValue: p.sensitive ? '' : (paramInputs[p.key]?.defInput.value ?? p.defaultValue)
         })),
-        removedStepIds: [...ui.removedSteps]
+        removedStepIds: [...ui.removedSteps],
+        signIns: Object.entries(signInBoxes).map(([origin, box]) => ({ origin, remember: box.checked }))
       })
       saveBtn.disabled = false
       if (!res || res.ok === false) {
         toast(res?.error || 'Could not save the task.', true)
+      } else if (res.notice) {
+        toast(`Saved “${res.workflow.name}”. ${res.notice}`, true)
       } else {
         toast(`Saved “${res.workflow.name}”.`)
       }

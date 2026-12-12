@@ -4,8 +4,6 @@ const googleSigninBtn = document.getElementById('google-signin-btn')
 const profileAvatar = document.querySelector('.profile-avatar')
 const profileNameValue = document.getElementById('profile-name-value')
 const profileEmailValue = document.getElementById('profile-email-value')
-const profileIdValue = document.getElementById('profile-id-value')
-const profileStatusValue = document.getElementById('profile-status-value')
 const signOutBtn = document.getElementById('sign-out-btn')
 
 function renderSignedInState(isSignedIn) {
@@ -13,15 +11,13 @@ function renderSignedInState(isSignedIn) {
   signedInView.classList.toggle('hidden', !isSignedIn)
 }
 
-function updateProfileUI({ user_name, email, user_pictre, user_id }) {
+function updateProfileUI({ user_name, email, user_pictre }) {
   if (profileAvatar) {
-    profileAvatar.style.backgroundImage = user_pictre ? `url(${user_pictre})` : ''
+    profileAvatar.style.backgroundImage = user_pictre ? `url(${JSON.stringify(user_pictre)})` : ''
     profileAvatar.textContent = user_pictre ? '' : (user_name ? user_name.slice(0, 2).toUpperCase() : 'UN')
   }
   if (profileNameValue) profileNameValue.textContent = user_name || '-'
   if (profileEmailValue) profileEmailValue.textContent = email || '-'
-  if (profileIdValue) profileIdValue.textContent = user_id || '-'
-  if (profileStatusValue) profileStatusValue.textContent = 'Unknown'
 }
 
 function saveUserToStorage(user) {
@@ -60,12 +56,11 @@ signOutBtn?.addEventListener('click', () => {
   renderSignedInState(false)
 })
 
+// Saving to localStorage also updates the toolbar avatar (the shell listens for `storage` events).
 window.auth?.on?.('success', (data) => {
   saveUserToStorage(data)
   updateProfileUI(data)
   renderSignedInState(true)
-
-  updateSidebarProfile(data)
 })
 
 window.auth?.on?.('error', (message) => {

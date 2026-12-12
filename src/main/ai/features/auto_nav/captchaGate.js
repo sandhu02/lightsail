@@ -1,10 +1,13 @@
 /**
- * CAPTCHA gate for saved-task (Teach Mode) runs.
+ * Human-check gate for Auto Navigate and saved-task (Teach Mode) runs.
  *
- * Finds human-verification widgets in the task tab (reCAPTCHA, hCaptcha, Cloudflare Turnstile and
- * interstitials, Arkose, plain text CAPTCHAs), shows an in-page prompt asking the user to solve
- * them, and waits until the widget holds a token, the page moves on, or the user presses
- * Continue / Stop task. The agent never solves a CAPTCHA itself.
+ * Finds the steps only the user may do in the task tab: human-verification widgets (reCAPTCHA,
+ * hCaptcha, Cloudflare Turnstile and interstitials, Arkose, plain text CAPTCHAs) and secret fields
+ * (passwords, one-time codes). It shows an in-page prompt asking the user to do them and waits until
+ * the widget holds a token / the secret field is submitted, the page moves on, or the user presses
+ * Continue / Stop task. The agent never solves a CAPTCHA and never sees what the user types.
+ * A widget or field hidden under a popup is reported as covered, so the agent can close the popup
+ * before the user is asked.
  *
  * Everything runs in a dedicated isolated world: page scripts cannot read or change the prompt
  * state, and the prompt's DOM lives in a closed shadow root styled through CSSOM (not subject to
@@ -12,6 +15,7 @@
  */
 
 const { setTimeout: delay } = require('node:timers/promises')
+const { PAGE_HELPERS } = require('./pageChecks')
 
 const CAPTCHA_WORLD_ID = 1213
 const POLL_MS = 500
@@ -20,13 +24,15 @@ const MAX_WAIT_MS = 10 * 60 * 1000
 const INSPECT_TIMEOUT_MS = 4000
 
 /**
- * Runs inside the page (isolated world). Must not reference anything outside itself.
- * @param {{ prompt: null | { task: string, reason: string } }} cmd - prompt: show/update the prompt; null: remove it
+ * Runs inside the page (isolated world). References nothing outside itself except the
+ * pageChecks.js helpers, which inspect() defines next to it.
+ * @param {{ prompt: null | { task: string, reason: string, secret: false|'password'|'code' } }} cmd
+ *        prompt: show/update the prompt (secret: also ask for the password / code); null: remove it
  */
 function captchaPage(cmd) {
   const state = window.__lightSailCaptcha || (window.__lightSailCaptcha = {
     doc: Math.random().toString(36).slice(2), choice: null, dismissed: false,
-    host: null, shadow: null, target: null, scrolledTo: null, raf: 0
+    host: null, shadow: null, target: null, scrolledTo: null, focused: null, raf: 0
   })
   const LABELS = {
     recaptcha: 'reCAPTCHA', hcaptcha: 'hCaptcha', turnstile: 'Cloudflare Turnstile check',
@@ -92,19 +98,40 @@ function captchaPage(cmd) {
 
   const pending = found.filter(f => !f.solved)
   const main = pending[0] || found[0] || null
+  const captchaCover = pending[0] && pending[0].el ? coverOf(pending[0].el) : null
   const captcha = {
     present: found.length > 0,
     solved: found.length > 0 && pending.length === 0,
     kind: main ? main.kind : null,
-    label: main ? LABELS[main.kind] : ''
+    label: main ? LABELS[main.kind] : '',
+    covered: Boolean(captchaCover) // hidden under a popup: the user cannot see it yet
   }
 
-  if (cmd.prompt) render(cmd.prompt, pending[0] || null)
+  // Fields only the user fills: passwords and one-time codes (their values never leave the page)
+  const secrets = []
+  for (const input of document.querySelectorAll('input')) {
+    const kind = secretKindOf(input)
+    if (kind && shown(input)) secrets.push({ kind, el: input, filled: Boolean(input.value), cover: coverOf(input) })
+  }
+  const emptySecrets = secrets.filter(s => !s.filled)
+  const field = emptySecrets[0] || secrets[0] || null
+  const filledByLightSail = window.__lightSailFilled // fillSignIn() marks the fields it filled
+  const secret = {
+    present: secrets.length > 0,
+    filled: secrets.length > 0 && emptySecrets.length === 0,
+    kind: field ? field.kind : null,
+    covered: secrets.length > 0 && secrets.every(s => s.cover),
+    saved: Boolean(field && field.filled && filledByLightSail && filledByLightSail.has(field.el))
+  }
+  const cover = captchaCover || (field && field.cover) || null
+  const popup = cover ? { text: (popupBoxOf(cover).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 100) } : null
+
+  if (cmd.prompt) render(cmd.prompt)
   else remove()
 
   const choice = state.choice
   state.choice = null
-  return { doc: state.doc, captcha, choice, dismissed: state.dismissed }
+  return { doc: state.doc, captcha, secret, popup, choice, dismissed: state.dismissed }
 
   function remove() {
     cancelAnimationFrame(state.raf)
@@ -113,12 +140,21 @@ function captchaPage(cmd) {
     state.host = state.shadow = state.target = null
   }
 
-  function render(prompt, item) {
+  function render(prompt) {
     if (!state.host || !state.host.isConnected) build()
     const $ = sel => state.shadow.querySelector(sel)
+    const item = pending[0] || null
     const kind = item ? item.kind : null
+    const ask = prompt.secret ? field : null
+    let title = 'Solve the CAPTCHA'
     let message
-    if (kind === 'text') {
+    if (ask) {
+      const code = ask.kind === 'code'
+      title = code ? 'Enter the verification code' : 'Sign in to continue'
+      message = (code ? 'Type the code you received into the highlighted field' : 'Enter your sign-in details on this page') +
+        (item ? ` and complete the ${LABELS[kind]}` : '') +
+        (code ? ', then press Continue. The code is not sent to the AI.' : ', then sign in or press Continue. Your password is not sent to the AI.')
+    } else if (kind === 'text') {
       message = 'Type the characters shown in the CAPTCHA, then press Continue.'
     } else if (kind) {
       message = `Complete the ${LABELS[kind]} on this page. The task carries on by itself once it is solved.`
@@ -126,12 +162,23 @@ function captchaPage(cmd) {
       message = (prompt.reason ? prompt.reason.replace(/\s+$/, '') + ' ' : 'This page asks you to prove you are human. ') +
         'Complete the check, then press Continue.'
     }
+    // Something the user must reach is under a popup: point at the popup's close button first
+    const blocking = ask ? ask.cover || captchaCover : captchaCover
+    const close = blocking ? closeControlOf(popupBoxOf(blocking)) || closeControlOf(blocking) : null
+    if (blocking) message = `A popup is covering it. Close the popup first${close ? ' (highlighted)' : ''}. ` + message
     $('.eyebrow').textContent = prompt.task ? `Task paused · ${prompt.task}` : 'Task paused'
+    $('.title').textContent = title
     $('.message').textContent = message
-    state.target = item && item.el ? item.el : null
+    const askField = ask && !ask.filled ? ask.el : null
+    state.target = blocking ? close : askField || (item && item.el) || (ask && ask.el) || null
     if (state.target && state.scrolledTo !== state.target) {
       state.scrolledTo = state.target
       state.target.scrollIntoView({ block: 'center', inline: 'nearest' })
+    }
+    // Put the caret in the field the user has to fill (once, so their own clicks are not undone)
+    if (!blocking && askField && state.focused !== askField) {
+      state.focused = askField
+      askField.focus({ preventScroll: true })
     }
     if (!state.raf) state.raf = requestAnimationFrame(track)
   }
@@ -254,12 +301,75 @@ function captchaPage(cmd) {
 }
 
 /**
- * Runs the page script; resolves null when the page can't be inspected (loading, destroyed).
- * @returns {Promise<null | { doc: string, captcha: { present: boolean, solved: boolean, kind: string|null, label: string }, choice: null|'continue'|'stop', dismissed: boolean }>}
+ * Runs inside the page (same isolated world as captchaPage). Fills the first visible, empty password
+ * field that is not under a popup and not a "new password" field with the saved password, and an empty
+ * username field next to it with the saved username. Marks the filled field for captchaPage.
+ * @param {{ username: string, password: string }} cmd
  */
-async function inspect(webContents, prompt = null) {
+function signInPage(cmd) {
+  const filledSet = window.__lightSailFilled || (window.__lightSailFilled = new WeakSet())
+  const visible = el => {
+    const r = el.getBoundingClientRect()
+    if (r.width < 20 || r.height < 10) return false
+    return !el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true })
+  }
+  const password = [...document.querySelectorAll('input')].find(el => secretKindOf(el) === 'password' && !el.value &&
+    !/new-password/i.test(el.getAttribute('autocomplete') || '') && visible(el) && !coverOf(el))
+  if (!password) return { filled: false }
+
+  const fill = (el, value) => {
+    el.focus({ preventScroll: true })
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  // The username field: a username-like field of the same form (or page), else the last text field
+  // before the password in the same form. Never a search box.
+  let username = false
+  if (cmd.username) {
+    const scope = password.form || document
+    const candidates = [...scope.querySelectorAll('input')].filter(el => el !== password && !el.disabled && !el.readOnly &&
+      ['', 'text', 'email', 'tel'].includes((el.getAttribute('type') || '').toLowerCase()) && !secretKindOf(el) &&
+      el.getAttribute('role') !== 'searchbox' && !/^(q|query|search)$/i.test(el.name || '') && visible(el))
+    const looksLikeUsername = el => /username|email/i.test(el.getAttribute('autocomplete') || '') || el.type === 'email' ||
+      /user|e-?mail|login|log-in|sign.?in|identifier|account|roll|registration|member|customer/i.test(
+        [el.name, el.id, el.placeholder, el.getAttribute('aria-label')].join(' '))
+    const before = password.form ? candidates.filter(el => el.compareDocumentPosition(password) & Node.DOCUMENT_POSITION_FOLLOWING) : []
+    const target = candidates.find(looksLikeUsername) || before[before.length - 1]
+    if (target && !target.value.trim()) {
+      fill(target, cmd.username)
+      username = true
+    }
+  }
+  fill(password, cmd.password)
+  filledSet.add(password)
+  return { filled: true, username }
+}
+
+/**
+ * @typedef {Object} HumanCheckState
+ * @property {string} doc - Changes when the page is a new document
+ * @property {{ present: boolean, solved: boolean, kind: string|null, label: string, covered: boolean }} captcha
+ * @property {{ present: boolean, filled: boolean, kind: null|'password'|'code', covered: boolean, saved: boolean }} secret - Visible
+ *           password / code fields (saved: LightSail filled the field in from a saved sign-in)
+ * @property {null | { text: string }} popup - The popup covering the CAPTCHA or the secret field
+ * @property {null|'continue'|'stop'} choice - Button the user pressed on the prompt since the last call
+ * @property {boolean} dismissed - The user pressed Continue on this page
+ */
+
+/**
+ * Runs the page script; resolves null when the page can't be inspected (loading, destroyed).
+ * @returns {Promise<HumanCheckState|null>}
+ */
+function inspect(webContents, prompt = null) {
+  return runInPage(webContents, captchaPage, { prompt })
+}
+
+/** Runs fn(arg) in the page's CAPTCHA world, next to the pageChecks.js helpers; null on failure. */
+async function runInPage(webContents, fn, arg) {
   if (!webContents || webContents.isDestroyed()) return null
-  const code = `(${captchaPage.toString()})(${JSON.stringify({ prompt })})`
+  const code = `(() => {\n${PAGE_HELPERS}\nreturn (${fn.toString()})(${JSON.stringify(arg)})\n})()`
   let timer
   try {
     return await Promise.race([
@@ -273,9 +383,19 @@ async function inspect(webContents, prompt = null) {
   }
 }
 
-/** Current CAPTCHA state of the page (removes any prompt left on it). */
+/** Current CAPTCHA / secret-field state of the page (removes any prompt left on it). */
 function detectCaptcha(webContents) {
   return inspect(webContents, null)
+}
+
+/**
+ * Fills a saved sign-in into the page: the password (and the username, when its field is empty).
+ * The caller checks that the page is on the sign-in's own origin.
+ * @returns {Promise<null | { filled: boolean, username?: boolean }>}
+ */
+function fillSignIn(webContents, { username = '', password = '' } = {}) {
+  if (!password) return Promise.resolve(null)
+  return runInPage(webContents, signInPage, { username, password })
 }
 
 /**
@@ -288,12 +408,15 @@ function detectCaptcha(webContents) {
  * @param {string} [opts.reason]       - Why the agent asked (explicit waits)
  * @param {boolean} [opts.explicit]    - true: the agent asked (show at once; a widget that already looks
  *                                       solved does not end the wait). false: an unsolved widget was detected.
+ * @param {false|'password'|'code'} [opts.secret] - Also ask the user to type a password / code into the page.
+ *        Typing alone never ends the wait (the user may not be done): submitting (the page moves on or the
+ *        field goes away) or Continue does.
  * @param {() => void} [opts.onShow]   - Called once, when the prompt first appears
  * @returns {Promise<{ outcome: 'solved'|'continued'|'stop'|'stopped'|'timeout'|'closed', kind: string|null, label: string }>}
  */
-async function waitForCaptcha(webContents, { signal, task = '', reason = '', explicit = false, onShow } = {}) {
+async function waitForCaptcha(webContents, { signal, task = '', reason = '', explicit = false, secret = false, onShow } = {}) {
   const started = Date.now()
-  const graceMs = explicit ? 0 : GRACE_MS
+  const graceMs = explicit || secret ? 0 : GRACE_MS
   let firstDoc = null
   let seenUnsolved = !explicit
   let clearPolls = 0
@@ -310,7 +433,7 @@ async function waitForCaptcha(webContents, { signal, task = '', reason = '', exp
         showing = true
         try { onShow?.() } catch (_) {}
       }
-      const state = await inspect(webContents, showing ? { task, reason } : null)
+      const state = await inspect(webContents, showing ? { task, reason, secret } : null)
       if (signal?.aborted) return finish('stopped')
       if (state) {
         firstDoc = firstDoc || state.doc
@@ -323,7 +446,9 @@ async function waitForCaptcha(webContents, { signal, task = '', reason = '', exp
         if (state.choice === 'stop') return finish('stop')
         if (state.choice === 'continue') return finish('continued')
         const moved = state.doc !== firstDoc
-        const clear = (captcha.present ? captcha.solved : true) && (seenUnsolved || moved)
+        const captchaClear = captcha.present ? captcha.solved : true
+        const secretClear = !secret || !state.secret.present
+        const clear = captchaClear && secretClear && (seenUnsolved || moved || Boolean(secret))
         clearPolls = clear ? clearPolls + 1 : 0
         if (clearPolls >= 2) return finish('solved')
       }
@@ -339,4 +464,9 @@ function mentionsCaptcha(text) {
   return /captcha|not a robot|verify (that )?you(['’]| a)re (a )?human|human verification|robot check/i.test(String(text || ''))
 }
 
-module.exports = { detectCaptcha, waitForCaptcha, mentionsCaptcha, CAPTCHA_WORLD_ID }
+/** Whether a failed run's summary blames a missing password, sign-in or verification code. */
+function mentionsSignIn(text) {
+  return /password|passcode|credential|sign[- ]?in|log[- ]?in|verification code|one[- ]time|\botp\b|2fa|two[- ]factor/i.test(String(text || ''))
+}
+
+module.exports = { detectCaptcha, waitForCaptcha, fillSignIn, mentionsCaptcha, mentionsSignIn, CAPTCHA_WORLD_ID }

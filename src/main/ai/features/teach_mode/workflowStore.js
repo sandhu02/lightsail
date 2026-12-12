@@ -36,6 +36,7 @@ class WorkflowStore {
         siteHost: w.siteHost,
         stepCount: Array.isArray(w.steps) ? w.steps.length : 0,
         parameters: (w.parameters || []).map(p => ({ ...p, defaultValue: p.sensitive ? '' : p.defaultValue })),
+        signIns: (w.signIns || []).map(s => ({ origin: s.origin, username: s.username })),
         stats: w.stats || { runCount: 0 },
         createdAt: w.createdAt,
         updatedAt: w.updatedAt
@@ -71,6 +72,16 @@ class WorkflowStore {
     items[id] = next
     this._write(items)
     return next
+  }
+
+  /** Keeps only the sign-ins whose origin passes keep (the caller removes the keychain entries). */
+  filterSignIns(id, keep) {
+    const items = this._all()
+    const w = items[id]
+    if (!w) throw new Error('Task not found.')
+    w.signIns = (w.signIns || []).filter(s => keep(s))
+    this._write(items)
+    return w
   }
 
   remove(id) {

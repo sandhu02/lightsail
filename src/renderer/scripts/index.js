@@ -317,33 +317,27 @@ function loadUserFromStorage() {
   }
 }
 
+/** Toolbar avatar: the signed-in user's picture or initials, or the default when signed out (user = null). */
 function updateSidebarProfile(user) {
-  // Update profile avatar and info in sidebar
   const profileAvatarEl = document.getElementById('profile-avatar')
   const profileNameEl = document.getElementById('profile-name')
   const profileSubEl = document.getElementById('profile-sub')
-  
+  const name = user && user.user_name !== '-' ? user.user_name : ''
+
   if (profileAvatarEl) {
-    if (user.user_pictre) {
-      profileAvatarEl.style.backgroundImage = `url(${user.user_pictre})`
-      profileAvatarEl.style.backgroundSize = 'cover'
-      profileAvatarEl.style.backgroundPosition = 'center'
+    if (user?.user_pictre) {
+      profileAvatarEl.style.backgroundImage = `url(${JSON.stringify(user.user_pictre)})`
       profileAvatarEl.style.backgroundRepeat = 'no-repeat'
       profileAvatarEl.textContent = ''
     } else {
       profileAvatarEl.style.backgroundImage = ''
-      profileAvatarEl.textContent = user.user_name ? user.user_name.slice(0, 2).toUpperCase() : 'UN'
+      profileAvatarEl.textContent = name ? name.slice(0, 2).toUpperCase() : 'UN'
     }
   }
-  
-  if (profileNameEl) {
-    profileNameEl.textContent = user.user_name || 'User'
-  }
-  profileBtn?.setAttribute('title', user.user_name ? `${user.user_name} — Profile` : 'Profile')
-  
-  if (profileSubEl) {
-    profileSubEl.textContent = 'Free plan'
-  }
+
+  if (profileNameEl) profileNameEl.textContent = user ? (name || 'User') : 'Sign In'
+  if (profileSubEl) profileSubEl.textContent = user?.email && user.email !== '-' ? user.email : ''
+  profileBtn?.setAttribute('title', name ? `${name} — Profile` : 'Profile')
 }
 
 askAiBtn?.addEventListener('click', () => setAskAiOpen(!appRoot.classList.contains('ask-ai-open')))
@@ -569,7 +563,13 @@ window.addEventListener('load', () => {
   setTimeout(sendLayoutBounds, 50)
 })
 
-const user = loadUserFromStorage()
-if (user) { 
-  updateSidebarProfile(user)
-}
+updateSidebarProfile(loadUserFromStorage())
+
+// Sign-in and sign-out happen on the Profile page, which shares this file:// origin's
+// localStorage: its writes arrive here as `storage` events.
+const PROFILE_STORAGE_KEYS = ['user_id', 'user_name', 'email', 'user_pictre']
+window.addEventListener('storage', event => {
+  if (event.key === null || PROFILE_STORAGE_KEYS.includes(event.key)) {
+    updateSidebarProfile(loadUserFromStorage())
+  }
+})

@@ -10,7 +10,13 @@
  *    cursor:pointer box, :hover cursor rules, onclick handlers, React/Vue click props and, when
  *    the DevTools protocol is available, the element's own click listeners. A click handler on a
  *    table or list (event delegation) marks its rows. They only fill slots left by native controls.
+ *
+ * A popup over the page (a modal, "What's new" box, newsletter overlay) is reported with its close
+ * control; elements hidden under it are marked so the agent closes it first. Values of password and
+ * one-time-code fields are never included.
  */
+
+const { PAGE_HELPERS } = require('./pageChecks')
 
 const MAX_ELEMENTS = 110
 const SCAN_LIMIT = 15000 // elements inspected for script-clickable signals
@@ -76,6 +82,8 @@ async function buildDOMSnapshot(webContents) {
   }
 
   const snapshotScript = `(() => {
+    ${PAGE_HELPERS}
+
     // 1. Clean up any existing markers
     document.querySelectorAll('[data-autonav-marker]').forEach(el => el.remove());
     document.querySelectorAll('[data-autonav-index]').forEach(el => { el.removeAttribute('data-autonav-index'); el.removeAttribute('data-autonav-clickable'); });
@@ -217,10 +225,27 @@ async function buildDOMSnapshot(webContents) {
       visibleElements.push({ el, rect, extra: extras.has(el) });
     }
 
+    // 4. Popups: the layer covering the most in-view elements, and its close control
+    const inView = rect => rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth;
+    const coverCounts = new Map();
+    for (const item of visibleElements) {
+      if (item.upload || !inView(item.rect)) continue;
+      item.cover = coverOf(item.el);
+      if (item.cover) coverCounts.set(item.cover, (coverCounts.get(item.cover) || 0) + 1);
+    }
+    const popupRoot = Array.from(coverCounts).sort((a, b) => b[1] - a[1]).map(entry => entry[0])[0] || null;
+    const popupBox = popupRoot ? popupBoxOf(popupRoot) : null;
+    const popupClose = popupRoot ? closeControlOf(popupBox) || closeControlOf(popupRoot) : null;
+    if (popupClose && !visibleElements.some(item => item.el === popupClose)) {
+      visibleElements.push({ el: popupClose, rect: popupClose.getBoundingClientRect(), extra: !native.has(popupClose) });
+    }
+    const inPopup = el => Boolean(popupRoot && (popupRoot.contains(el) || (popupBox && popupBox.contains(el))));
+
     const totalVisible = visibleElements.length;
-    const priority = ({ el, rect, upload }) => {
-      if (upload || el.closest('[role="dialog"], [aria-modal="true"]')) return 0;
-      return rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth ? 1 : 2;
+    const priority = ({ el, rect, upload, cover }) => {
+      if (upload || el.closest('[role="dialog"], [aria-modal="true"]') || inPopup(el)) return 0;
+      if (cover) return 2; // hidden under a popup
+      return inView(rect) ? 1 : 2;
     };
     // Native controls keep their slots; script-clickable elements fill what is left in each tier.
     const rank = item => priority(item) * 2 + (item.extra ? 1 : 0);
@@ -264,6 +289,10 @@ async function buildDOMSnapshot(webContents) {
 
       const tag = el.tagName.toLowerCase();
       const text = (el.innerText || el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+      // Passwords and one-time codes: only whether the user has filled them, never the value
+      const secret = secretKindOf(el);
+      const value = secret ? (el.value ? '(filled by the user)' : '')
+        : el.type !== 'password' && el.type !== 'file' && el.value !== undefined ? String(el.value).slice(0, 60) : '';
 
       elementsData.push({
         index,
@@ -271,13 +300,16 @@ async function buildDOMSnapshot(webContents) {
         role: el.getAttribute('role') || '',
         text,
         placeholder: el.getAttribute('placeholder') || '',
-        value: el.type !== 'password' && el.type !== 'file' && el.value !== undefined ? String(el.value).slice(0, 60) : '',
+        value,
         href: (el.getAttribute('href') || '').slice(0, 500),
         type: el.getAttribute('type') || '',
         ariaLabel: (el.getAttribute('aria-label') || el.getAttribute('title') || (el.matches('.kix-page-paginated, .waffle-grid-container') ? 'Document editor surface' : '') ||
+          (el === popupClose ? 'Close popup' : '') ||
           (item.extra && !text && el.querySelector('img[alt]') ? el.querySelector('img[alt]').alt : '')).slice(0, 180),
         disabled: Boolean(el.disabled),
         clickable: Boolean(item.extra),
+        secret: secret || '',
+        covered: Boolean(item.cover),
         visible: true,
         rect: {
           x: Math.round(rect.x),
@@ -293,11 +325,17 @@ async function buildDOMSnapshot(webContents) {
     }
 
     const bodyText = document.body ? (document.body.innerText || '').slice(0, 8000) : '';
+    const closeIndex = popupClose ? capped.findIndex(item => item.el === popupClose) : -1;
 
     return {
       url: window.location.href || '',
       title: document.title || '',
       elements: elementsData,
+      popup: popupRoot ? {
+        text: norm(popupBox.innerText).slice(0, 120),
+        closeIndex: closeIndex >= 0 ? closeIndex : null,
+        covered: capped.filter(item => item.cover).length
+      } : null,
       truncated: isTruncated,
       pageText: bodyText,
       scrollInfo: {
@@ -326,6 +364,12 @@ function snapshotToText(snapshot) {
   lines.push(`Page: "${snapshot.title || 'Untitled'}" | URL: ${snapshot.url || 'about:blank'}`)
   const scroll = snapshot.scrollInfo || { scrollY: 0, scrollHeight: 0, viewportHeight: 0 }
   lines.push(`Scroll: ${scroll.scrollY}/${scroll.scrollHeight} (viewport ${scroll.viewportHeight}px)`)
+  const popup = snapshot.popup
+  if (popup) {
+    lines.push(`POPUP OPEN: "${popup.text || 'an overlay'}" covers the page` +
+      (popup.closeIndex !== null ? `; close it with [${popup.closeIndex}]` : '; close or dismiss it') +
+      '. Elements marked (behind popup) are hidden under it: close the popup before working with them.')
+  }
   if (/^https:\/\/docs\.google\.com\/spreadsheets\//.test(snapshot.url || '')) {
     lines.push('GOOGLE SHEETS: the cell grid is a canvas; cell values are NOT listed here. To put data in cells call write_cells (cell "A1", rows as tab-separated lines, header first). type_text only works for the file title and dialog fields; it cannot fill cells. Only write_cells\' verified result proves the data is in the sheet.')
   }
@@ -346,6 +390,8 @@ function snapshotToText(snapshot) {
       if (el.ariaLabel) desc += ` aria-label="${el.ariaLabel}"`
       if (el.text) desc += ` "${el.text}"`
       if (el.disabled) desc += ` [disabled]`
+      if (el.secret) desc += el.secret === 'code' ? ' (verification code: the user enters it)' : ' (password: the user enters it)'
+      if (el.covered) desc += ' (behind popup)'
       lines.push(desc)
     }
   }

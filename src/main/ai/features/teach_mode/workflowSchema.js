@@ -11,6 +11,7 @@
  * @property {string}   siteHost
  * @property {Param[]}  parameters
  * @property {string[]} guidelines - run-wide rules taken from the narration
+ * @property {SignIn[]} signIns    - accounts used while teaching (passwords are in the OS keychain)
  * @property {Step[]}   steps
  * @property {Stats}    stats
  * @property {number}   createdAt
@@ -34,6 +35,11 @@
  * @property {string=} selectionRule   - how to pick that item on each run
  * @property {string=} example         - the item picked while teaching (illustration only)
  * @property {string=} output          - what this step produces for later steps
+ * @property {('password'|'code')=} secret - fills a password (from the saved sign-in) or a code the user types
+ *
+ * @typedef {Object} SignIn
+ * @property {string} origin   - e.g. https://accounts.example.com; the password is only filled in there
+ * @property {string} username
  *
  * @typedef {Object} Target
  * @property {string=} text
@@ -116,7 +122,10 @@ function normalizeStep(step) {
     if (!url) return null
     out.url = url
   }
-  if (step.value !== undefined && step.value !== null && String(step.value) !== '') {
+  if (step.secret === 'password' || step.secret === 'code') {
+    // A password (filled from the saved sign-in) or a code (typed by the user): never a literal value
+    out.secret = step.secret
+  } else if (step.value !== undefined && step.value !== null && String(step.value) !== '') {
     out.value = String(step.value).slice(0, 2000)
   }
   if (step.pressEnter) out.pressEnter = true
@@ -139,6 +148,28 @@ function normalizeStep(step) {
 function normalizeGuidelines(list) {
   if (!Array.isArray(list)) return []
   return [...new Set(list.map(g => str(g, 300)).filter(Boolean))].slice(0, 10)
+}
+
+/** http(s) origin of a URL ('' when it has none). */
+function originOf(value) {
+  try {
+    const u = new URL(String(value || ''))
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+/** Sign-ins saved with the task: the site origin and username. The password lives in the OS keychain. */
+function normalizeSignIns(list) {
+  if (!Array.isArray(list)) return []
+  const out = new Map()
+  for (const item of list) {
+    const origin = originOf(item?.origin)
+    if (!origin || origin !== item.origin || out.has(origin)) continue
+    out.set(origin, { origin, username: str(item.username, 200) })
+  }
+  return [...out.values()].slice(0, 5)
 }
 
 function normalizeParam(param) {
@@ -208,6 +239,7 @@ function validateWorkflow(raw) {
     siteHost: hostOf(startUrl),
     parameters,
     guidelines: normalizeGuidelines(raw.guidelines),
+    signIns: normalizeSignIns(raw.signIns),
     steps,
     stats: {
       runCount: Number.isFinite(stats.runCount) ? stats.runCount : 0,
@@ -235,5 +267,6 @@ module.exports = {
   referencedParamKeys,
   toParamKey,
   isHttpUrl,
-  hostOf
+  hostOf,
+  originOf
 }

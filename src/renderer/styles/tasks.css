@@ -451,6 +451,28 @@ body {
   background: var(--success-soft);
 }
 
+.step-badge.secret {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* Saved sign-in in the review dialog */
+.signin-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--glass-bg);
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.signin-row + .signin-row { margin-top: 6px; }
+.signin-row input { margin: 2px 0 0; accent-color: var(--accent); flex-shrink: 0; }
+.signin-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.signin-text .hint { font-size: 0.76rem; color: var(--text-muted); }
+
 .guideline-list {
   margin: 0;
   padding-left: 18px;

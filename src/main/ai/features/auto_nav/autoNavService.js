@@ -123,12 +123,15 @@ class AutoNavService {
    * @param {Record<string,string>} params - run-time parameter values
    * @param {Object} [hooks]
    * @param {(info: {tabId: number}) => void} [hooks.onStarted]
+   * @param {{ origin: string, username: string, password: string }[]} [hooks.credentials] - saved sign-ins
+   *        (passwords from the OS keychain). LightSail fills them in on their own origin; the AI never sees them.
    * @returns {Promise<import('./autoNavTypes').AgentResult & {tabId: number}>}
    */
   async startWorkflow(workflow, params = {}, hooks = {}) {
     if (this.isRunning) throw new Error('Another task is already running. Stop it first.')
     const { prepareRun } = require('../teach_mode/workflowRunner')
-    const plan = prepareRun(workflow, params)
+    const credentials = Array.isArray(hooks.credentials) ? hooks.credentials : []
+    const plan = prepareRun(workflow, params, credentials)
     const orchestrator = this._beginRun()
     try {
       orchestrator.executionSettings = await this._getWorkflowRunSettings()
@@ -144,6 +147,8 @@ class AutoNavService {
         goalPrompt: plan.goalPrompt,
         maxSteps: plan.maxSteps,
         beforeStep: plan.beforeStep,
+        goalSecrets: plan.goalSecrets,
+        credentials,
         waitForCaptcha: true // pause for the user on CAPTCHAs (in-page prompt) instead of failing
       })
       return { ...result, tabId }

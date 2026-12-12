@@ -78,6 +78,22 @@ async function run() {
       return res.end('<title>Quizzes</title><main>French quiz 3 is due Friday.</main><div class="grecaptcha-badge">' +
         '<iframe style="width:256px;height:60px;border:0" src="https://www.google.com/recaptcha/api2/anchor?k=fixture&size=invisible"></iframe></div>')
     }
+    if (req.url === '/portal') {
+      // A sign-in form with a reCAPTCHA, both under a "What's new" popup whose close control is an icon-only button
+      return res.end('<title>Student Portal</title><form id="f"><input name="roll" placeholder="Roll number"><input id="pw" type="password" placeholder="Password">' +
+        '<div class="g-recaptcha"><iframe title="reCAPTCHA" style="width:304px;height:78px;border:0" src="https://www.google.com/recaptcha/api2/anchor?k=fixture&size=normal"></iframe>' +
+        '<textarea name="g-recaptcha-response" style="display:none"></textarea></div><button>Sign in</button><p id="msg"></p></form>' +
+        '<div id="news" style="position:fixed;inset:0;background:rgba(10,20,60,.92);display:grid;place-items:center"><section style="width:70%;padding:20px;background:#123;color:#fff">' +
+        '<h2>What\'s new</h2><p>Final notices: deadline 10 December</p><button class="close-btn" onclick="news.remove()"><svg width="18" height="18"></svg></button></section></div>' +
+        '<script>f.onsubmit = e => { e.preventDefault(); if (pw.value === "hunter2" && document.querySelector("textarea").value) location.href = "/quizzes";' +
+        'else msg.textContent = "Wrong password or CAPTCHA" }</script>')
+    }
+    if (req.url === '/login') {
+      // A plain sign-in form: only the right roll number and password open the quizzes
+      return res.end('<title>Portal Login</title><form id="f"><input name="roll" placeholder="Roll number"><input id="pw" type="password" placeholder="Password">' +
+        '<button>Sign in</button><p id="msg"></p></form><script>f.onsubmit = e => { e.preventDefault();' +
+        'if (f.roll.value === "SP23-BCS-048" && pw.value === "s3cret-pw!") location.href = "/quizzes"; else msg.textContent = "Wrong roll number or password" }</script>')
+    }
     if (req.url === '/members') return res.end('<title>Members</title><main><p>' + 'Private account page text. '.repeat(20) + '</p><input type="password"></main>')
     res.end('<title>Inbox</title><main>Assignment request from teacher</main>' +
       '<form onsubmit="event.preventDefault();document.querySelector(\'small\').textContent=\'Results for \'+this.q.value"><input name="q" placeholder="Search mail"></form><small></small>' +
@@ -89,13 +105,24 @@ async function run() {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const origin = 'http://127.0.0.1:' + server.address().port
+  const otherOrigin = 'http://localhost:' + server.address().port // same server, another site for the browser
   session.defaultSession.webRequest.onBeforeRequest((req, cb) => {
-    cb({ cancel: /^https?:/.test(req.url) && !req.url.startsWith(origin + '/') })
+    cb({ cancel: /^https?:/.test(req.url) && !req.url.startsWith(origin + '/') && !req.url.startsWith(otherOrigin + '/') })
   })
 
   const { AISecretsStore } = require('../src/main/ai/settings/aiSecretsStore')
   AISecretsStore.prototype.getVoiceApiKey = async () => 'fixture'
   AISecretsStore.prototype.getApiKey = async () => 'fixture'
+  // In-memory stand-in for the OS keychain: saved task passwords never touch the real one
+  const keytar = require('keytar')
+  const keychain = new Map()
+  Object.assign(keytar, {
+    setPassword: async (service, account, password) => { keychain.set(service + '|' + account, password) },
+    getPassword: async (service, account) => keychain.get(service + '|' + account) ?? null,
+    deletePassword: async (service, account) => keychain.delete(service + '|' + account),
+    findCredentials: async service => [...keychain].filter(([key]) => key.startsWith(service + '|'))
+      .map(([key, password]) => ({ account: key.slice(service.length + 1), password }))
+  })
   const TabManager = require('../src/main/TabsManager')
   const { registerIpcHandlers } = require('../src/main/ipcHandlers')
   const { AutoNavService } = require('../src/main/ai/features/auto_nav/autoNavService')
@@ -265,6 +292,47 @@ async function run() {
   assert.equal((await pending).status, 'stopped')
   console.log('PASS cancellation during provider request')
 
+  // done right after create_spreadsheet: with no destination named, the workbook is saved to Downloads and
+  // the run completes; with Google Sheets named, the model is sent back (twice at most) with Sheets steps.
+  const scriptedRun = async (goal, actions) => {
+    const outputs = []
+    let call = 0
+    global.fetch = async (url, init) => {
+      const prior = JSON.parse(init.body).input.filter(m => m.type === 'function_call_output').at(-1)
+      if (prior) outputs.push(JSON.parse(prior.output))
+      const [name, args] = actions[call++]
+      return Response.json({ output: [{ type: 'function_call', call_id: 'file' + call, name, arguments: JSON.stringify(args) }] })
+    }
+    return { result: await service.start(goal), outputs, calls: () => call }
+  }
+  const table = '| Theme | Price |\n|---|---|\n| Prestige | $350 |\n| Impulse | $380 |'
+  const plain = await scriptedRun('Find Shopify themes for a watch brand and make an Excel sheet of them', [
+    ['create_spreadsheet', { title: 'Watch Brand Themes', table }],
+    ['done', { success: true, summary: 'Listed two themes.' }]
+  ])
+  assert.equal(plain.calls(), 2)
+  assert.equal(plain.result.goalReached, true, plain.result.error || plain.result.summary)
+  assert.equal(plain.result.summary, 'Listed two themes. Saved Watch Brand Themes.xlsx to Downloads.')
+  assert.deepEqual(plain.result.files.map(f => f.fileName), ['Watch Brand Themes.xlsx'])
+  assert(strFromU8(unzipSync(fs.readFileSync(plain.result.files[0].savePath))['xl/worksheets/sheet1.xml']).includes('Prestige'))
+
+  const sheets = await scriptedRun('Put Shopify watch themes into Google Sheets', [
+    ['create_spreadsheet', { title: 'Sheets Themes', table }],
+    ['done', { success: true, summary: 'Done.' }],
+    ['done', { success: true, summary: 'Done.' }],
+    ['done', { success: true, summary: 'Could not open Google Sheets offline.' }]
+  ])
+  assert.equal(sheets.calls(), 4)
+  const reminder = sheets.outputs[1]
+  assert(reminder.rejected && reminder.message.includes('docs.google.com/spreadsheets/create') && !reminder.message.includes('document/create'), JSON.stringify(reminder))
+  assert(sheets.outputs[2].rejected, 'A second premature done is sent back too')
+  assert.equal(sheets.result.goalReached, true)
+  assert.deepEqual(sheets.result.files.map(f => f.fileName), ['Sheets Themes.xlsx'])
+  // The reminder is shown as the agent reconsidering, not as a failed step
+  await until(async () => await shell("[...document.querySelectorAll('.agent-step[id$=\"-step-2\"]')].at(-1)?.dataset.status") === 'thinking', 'step 2 shown as a reminder')
+  assert(!(await shell("[...document.querySelectorAll('.agent-step[id$=\"-step-2\"]')].at(-1).textContent")).includes('Google Docs'))
+  console.log('PASS prepared spreadsheet: saved when no site is named, Sheets-specific reminder otherwise')
+
   let replayCalls = 0
   global.fetch = async (url, init) => {
     assert.equal(String(url), 'https://api.openai.com/v1/responses')
@@ -366,6 +434,206 @@ async function run() {
   assert(!await promptShown(), 'The prompt is removed when the run ends')
   assert.equal(await shell("document.querySelector('[id$=\"-captcha-1\"]').dataset.status"), 'done')
   console.log('PASS saved task waits for the user to solve a CAPTCHA, with an in-page prompt')
+
+  // Auto Navigate on a sign-in page under a popup: the agent is told to close the popup first (no pause
+  // while the CAPTCHA is hidden), then one pause covers the CAPTCHA and the password, which the user
+  // types into the page. The password never reaches the AI; trying to type one pauses again.
+  tabs.createTab(origin + '/portal')
+  const portal = tabs.getActiveWebContents()
+  await until(() => !portal.isLoading(), 'portal page')
+  const inPrompt = code => portal.executeJavaScriptInIsolatedWorld(CAPTCHA_WORLD_ID, [{ code: `(s => s ? ${code} : null)(window.__lightSailCaptcha && window.__lightSailCaptcha.shadow)` }])
+  const portalPrompt = () => inPrompt('s.querySelector(".title").textContent + " | " + s.querySelector(".message").textContent')
+  const continuePortal = () => inPrompt('s.querySelector(".continue").click()')
+  const bodies = []
+  let portalCalls = 0
+  const scriptPortal = steps => {
+    portalCalls = 0
+    global.fetch = async (url, init) => {
+      bodies.push(init.body)
+      const { input: messages } = JSON.parse(init.body)
+      const observation = messages.at(-1).content
+      const prior = messages.filter(m => m.type === 'function_call_output').at(-1)
+      const indexOf = label => Number(observation.split('\n').find(l => l.startsWith('[') && l.includes(label))?.match(/^\[(\d+)\]/)?.[1])
+      const [name, args] = await steps[portalCalls++]({ observation, prior: prior && JSON.parse(prior.output), indexOf })
+      return Response.json({ output: [{ type: 'function_call', call_id: 'portal' + portalCalls, name, arguments: JSON.stringify(args) }] })
+    }
+  }
+  scriptPortal([
+    async ({ observation, indexOf }) => {
+      assert.equal(await portalPrompt(), null, 'No pause while the CAPTCHA is hidden under the popup')
+      assert(observation.includes('POPUP OPEN: "What\'s new') && observation.includes('reCAPTCHA on this page is hidden behind a popup'), observation)
+      assert(/<input> type="password" placeholder="Password" \(password: the user enters it\) \(behind popup\)/.test(observation), observation)
+      return ['click', { index: indexOf('Close popup') }]
+    },
+    async ({ observation, indexOf }) => {
+      assert(observation.includes('value="(filled by the user)"') && observation.includes('Sign-in: the user has typed the password'), observation)
+      assert(!observation.includes('POPUP OPEN'), observation)
+      return ['type_text', { index: indexOf('Roll number'), text: 'SP23-BCS-048' }]
+    },
+    async ({ indexOf }) => ['type_text', { index: indexOf('placeholder="Password"'), text: 'guess123' }],
+    async ({ prior, indexOf }) => {
+      assert(prior.success && prior.message.includes('pressed Continue'), JSON.stringify(prior))
+      return ['click', { index: indexOf('Sign in') }]
+    },
+    async ({ observation }) => {
+      assert(observation.includes('French quiz 3'), observation)
+      return ['done', { success: true, summary: 'French quiz 3 is due Friday.' }]
+    }
+  ])
+  const signInRun = service.start('Open my student portal and check whether French quiz 3 is up')
+  await until(async () => (await portalPrompt())?.startsWith('Sign in to continue'), 'sign-in prompt after the popup is closed')
+  assert.equal(portalCalls, 1)
+  assert(/and complete the reCAPTCHA.*not sent to the AI/.test(await portalPrompt()), await portalPrompt())
+  assert.equal(await badge(), 'Waiting')
+  assert.equal(await portal.executeJavaScript('document.activeElement.id'), 'pw', 'The password field gets the caret')
+  await portal.executeJavaScript("pw.value = 'hunter2'; document.querySelector('textarea').value = 'fixture-token'")
+  await sleep(1300)
+  assert(await portalPrompt(), 'Typing alone does not end the pause')
+  await continuePortal()
+  await until(async () => portalCalls === 3 && (await portalPrompt())?.startsWith('Sign in to continue'), 'pause when the agent tries to type a password')
+  await continuePortal()
+  const signedIn = await signInRun
+  assert.equal(signedIn.goalReached, true, signedIn.error || signedIn.summary)
+  assert.equal(signedIn.totalSteps, 5)
+  assert(!bodies.some(body => body.includes('hunter2')), 'The password the user typed never reaches the AI')
+  assert(!(await shell("document.querySelector('#ask-ai-messages').textContent")).includes('guess123'))
+
+  // A password the user wrote in the goal is typed by the agent (masked in the log); the pause is for the CAPTCHA only
+  await portal.loadURL(origin + '/portal')
+  scriptPortal([
+    async ({ indexOf }) => ['click', { index: indexOf('Close popup') }],
+    async ({ indexOf }) => ['type_text', { index: indexOf('placeholder="Password"'), text: 'hunter2' }],
+    async ({ prior, indexOf }) => {
+      assert(prior.success && prior.message.includes('••••••') && !prior.message.includes('hunter2'), JSON.stringify(prior))
+      return ['click', { index: indexOf('Sign in') }]
+    },
+    async () => ['done', { success: true, summary: 'Signed in.' }]
+  ])
+  const givenRun = service.start('Sign in to my student portal with password hunter2 and check French quiz 3')
+  await until(async () => (await portalPrompt())?.startsWith('Solve the CAPTCHA'), 'CAPTCHA-only prompt')
+  await portal.executeJavaScript("document.querySelector('textarea').value = 'fixture-token'")
+  const given = await givenRun
+  assert.equal(given.goalReached, true, given.error || given.summary)
+  assert.equal(portal.getURL(), origin + '/quizzes')
+  assert(!(await shell("document.querySelector('#ask-ai-messages').textContent")).includes('hunter2'), 'The panel masks the password')
+  console.log('PASS popup over a sign-in page is closed first; the user enters the password in the page, never the AI')
+
+  // Teach Mode sign-in: the password typed while teaching stays out of the analysis and workflows.json,
+  // goes to the keychain, and LightSail fills it in on replay (on that site only, never via the AI).
+  const loginId = tabs.createTab(origin + '/login')
+  const login = tabs.getActiveWebContents()
+  await until(() => !login.isLoading(), 'login page')
+  tabs.switchTab(homeId)
+  assert((await home.executeJavaScript('window.teach.start()')).ok)
+  await until(async () => await shell("!document.querySelector('#teach-bar').hidden"), 'sign-in recording')
+  tabs.switchTab(loginId)
+  const recorded = async () => (await home.executeJavaScript('window.teach.getState()')).actionCount
+  await until(async () => await recorded() >= 1, 'the recording follows the login tab')
+  await sleep(300) // the tab's recorder is armed
+  for (const [selector, text] of [['[name=roll]', 'SP23-BCS-048'], ['#pw', 's3cret-pw!']]) {
+    const before = await recorded()
+    await login.executeJavaScript(`document.querySelector('${selector}').focus()`)
+    await login.insertText(text)
+    await until(async () => await recorded() > before, 'typing into ' + selector)
+  }
+  let analysisBody = ''
+  global.fetch = async (url, init) => {
+    if (String(url).endsWith('/audio/transcriptions')) return Response.json({ text: '' })
+    analysisBody = init.body
+    const log = JSON.parse(init.body).input[0].content[0].text
+    const idOf = label => log.split('\n').find(line => line.includes(label))?.match(/^(E\d+)/)?.[1]
+    // The model still makes a {{password}} input: the draft turns it into a saved-password step
+    const plan = { valid: true, startUrl: origin + '/login', name: 'Check portal quizzes', guidelines: [],
+      parameters: [{ key: 'password', label: 'Password', sensitive: true }],
+      steps: [{ action: 'type', description: 'Enter the roll number', value: 'SP23-BCS-048', targetText: 'Roll number', sourceEvents: [idOf('Roll number')] },
+        { action: 'type', description: 'Enter {{password}} in the Password field', value: '{{password}}', sourceEvents: [idOf('PASSWORD')] },
+        { action: 'click', description: 'Click Sign in', targetText: 'Sign in' },
+        { action: 'task', description: 'Report whether French quiz 3 is up' }] }
+    return Response.json({ output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(plan) }] }] })
+  }
+  assert((await home.executeJavaScript('window.teach.finish()')).ok)
+  await until(async () => (await home.executeJavaScript('window.teach.getDraft()'))?.phase === 'ready', 'sign-in draft')
+  const signInDraft = await home.executeJavaScript('window.teach.getDraft()')
+  assert(/value=<PASSWORD, hidden[^\n]*/.test(analysisBody) && analysisBody.includes('value=\\"SP23-BCS-048\\"'), 'The event log hides the password')
+  assert(!analysisBody.includes('s3cret-pw!'), 'The password typed while teaching never reaches the AI')
+  assert(!JSON.stringify(signInDraft).includes('s3cret-pw!'), 'The draft shown on the Tasks screen has no password')
+  assert.deepEqual(signInDraft.workflow.signIns, [{ origin, username: 'SP23-BCS-048' }])
+  assert.deepEqual(signInDraft.workflow.parameters, [], 'A saved password is not a run-time input')
+  const passwordStep = signInDraft.workflow.steps[1]
+  assert(passwordStep.secret === 'password' && !('value' in passwordStep) && passwordStep.description === 'Enter the saved password in the Password field', JSON.stringify(passwordStep))
+
+  const signInSaved = await home.executeJavaScript('window.teach.saveDraft(' + JSON.stringify({ draftId: signInDraft.draftId, name: 'Check portal quizzes', signIns: [{ origin, remember: true }] }) + ')')
+  assert(signInSaved.ok && !signInSaved.notice, JSON.stringify(signInSaved))
+  const taskId = signInSaved.workflow.id
+  const savedKey = [...keychain.keys()][0]
+  assert.deepEqual([...keychain.values()], ['s3cret-pw!'])
+  assert(savedKey.endsWith('|' + taskId + ' ' + origin), savedKey)
+  assert(!fs.readFileSync(path.join(process.argv[2], 'workflows.json'), 'utf8').includes('s3cret-pw!'), 'workflows.json holds no password')
+
+  const replayBodies = []
+  let loginCalls = 0
+  global.fetch = async (url, init) => {
+    replayBodies.push(init.body)
+    const { input: messages } = JSON.parse(init.body)
+    const observation = messages.at(-1).content
+    const prior = messages.filter(m => m.type === 'function_call_output').at(-1)
+    const indexOf = label => Number(observation.split('\n').find(l => l.startsWith('[') && l.includes(label))?.match(/^\[(\d+)\]/)?.[1])
+    let name = 'done', args = { success: true, summary: 'French quiz 3 is due Friday.' }
+    loginCalls++
+    if (loginCalls === 1) {
+      assert(messages[1].content.includes('Saved sign-ins') && messages[1].content.includes('SP23-BCS-048'), messages[1].content)
+      assert(observation.includes('Sign-in: LightSail filled in the saved password') && observation.includes('value="(filled by the user)"'), observation)
+      assert(observation.includes('value="SP23-BCS-048"'), 'The saved username is filled in too: ' + observation)
+      // Typing into that password field uses the saved password, whatever the model writes
+      name = 'type_text'; args = { index: indexOf('placeholder="Password"'), text: 'the saved password' }
+    } else if (loginCalls === 2) {
+      const output = JSON.parse(prior.output)
+      assert(output.success && output.message.includes('••••••'), prior.output)
+      name = 'click'; args = { index: indexOf('Sign in') }
+    } else {
+      assert(observation.includes('French quiz 3'), observation)
+    }
+    return Response.json({ output: [{ type: 'function_call', call_id: 'login' + loginCalls, name, arguments: JSON.stringify(args) }] })
+  }
+  const loginLaunch = await home.executeJavaScript('window.workflows.run(' + JSON.stringify(taskId) + ', {})')
+  assert(loginLaunch.ok, loginLaunch.error)
+  await until(async () => {
+    const { workflow } = await home.executeJavaScript('window.workflows.get(' + JSON.stringify(taskId) + ')')
+    if (workflow.stats.lastRunStatus === 'error') throw Error('Sign-in replay failed')
+    return workflow.stats.lastRunStatus === 'completed'
+  }, 'sign-in replay')
+  assert.equal(loginCalls, 3)
+  assert(!replayBodies.some(body => body.includes('s3cret-pw!')), 'The saved password never reaches the AI')
+  const signInPanel = await shell("document.querySelector('#ask-ai-messages').textContent")
+  assert(signInPanel.includes('Filled in the saved username and password') && !signInPanel.includes('s3cret-pw!'), signInPanel)
+
+  // The same saved sign-in on another site: nothing is filled in, and the user is asked to sign in
+  global.fetch = async () => { throw Error('The model is not asked before the user signs in') }
+  let otherSite = null
+  const otherRun = captchaService.startWorkflow({
+    id: 'other', name: 'Other site', startUrl: otherOrigin + '/login', parameters: [], guidelines: [],
+    steps: [{ action: 'task', description: 'Sign in and check the quizzes' }]
+  }, {}, {
+    credentials: [{ origin, username: 'SP23-BCS-048', password: 's3cret-pw!' }],
+    onStarted: ({ tabId }) => { otherSite = tabs.tabs.get(tabId).view.webContents }
+  })
+  const otherPrompt = code => otherSite.executeJavaScriptInIsolatedWorld(CAPTCHA_WORLD_ID, [{ code: `(s => s ? ${code} : null)(window.__lightSailCaptcha && window.__lightSailCaptcha.shadow)` }])
+  await until(async () => otherSite && await otherPrompt('s.querySelector(".title").textContent') === 'Sign in to continue', 'sign-in prompt on another site')
+  assert.equal(await otherSite.executeJavaScript('f.roll.value + "|" + pw.value'), '|', 'Nothing is filled in on another site')
+  await otherPrompt('s.querySelector(".stop").click()')
+  assert.equal((await otherRun).status, 'stopped')
+
+  // Forgetting the sign-in deletes the keychain entry; deleting a task deletes its passwords
+  assert((await home.executeJavaScript('window.workflows.forgetSignIn(' + JSON.stringify(taskId) + ', ' + JSON.stringify(origin) + ')')).ok)
+  assert.equal(keychain.size, 0)
+  assert.deepEqual((await home.executeJavaScript('window.workflows.list()')).items.find(t => t.id === taskId).signIns, [])
+  const unrelatedKey = savedKey.replace(taskId, 'another-task')
+  keychain.set(savedKey, 'stale')
+  keychain.set(unrelatedKey, 'kept')
+  assert((await home.executeJavaScript('window.workflows.remove(' + JSON.stringify(taskId) + ')')).ok)
+  assert.deepEqual([...keychain.keys()], [unrelatedKey], 'Deleting a task deletes only its saved passwords')
+  keychain.clear()
+  console.log('PASS Teach Mode saves a sign-in: kept from the AI and workflows.json, filled in on its own site only, deleted with the task')
 
   tabs.createTab('src/renderer/components/ControlsScreen.html')
   const controls = tabs.getActiveWebContents()

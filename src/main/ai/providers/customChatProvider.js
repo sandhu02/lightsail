@@ -1,4 +1,4 @@
-const { QUERY_URL } = require('../../../config/url')
+const { CHAT_SERVER_URL, QUERY_URL, TUNNEL_HEADERS } = require('../../../config/url')
 
 async function customChatProvider(userPrompt, uid, session_id, pageContent) {
     if (!uid || uid === 'null' || uid === 'undefined' || String(uid).trim() === '') {
@@ -10,7 +10,8 @@ async function customChatProvider(userPrompt, uid, session_id, pageContent) {
         response = await fetch(QUERY_URL, {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json'        
+                'Content-Type': 'application/json',
+                ...TUNNEL_HEADERS
             },
             body: JSON.stringify({
                 question: userPrompt, 
@@ -20,7 +21,7 @@ async function customChatProvider(userPrompt, uid, session_id, pageContent) {
             })    
         })
     } catch (networkError) {
-        throw new Error(`Unable to connect to backend server at ${QUERY_URL}. Please ensure the server is running on port 8000. (${networkError.message})`)
+        throw new Error(`Unable to connect to the chat server at ${QUERY_URL}. Please ensure the server is running and reachable at ${CHAT_SERVER_URL}. (${networkError.message})`)
     }
 
     if (!response.ok) {

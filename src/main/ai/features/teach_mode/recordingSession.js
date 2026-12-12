@@ -26,6 +26,10 @@ class RecordingSession {
     this.onAutoStop = onAutoStop || (() => {})
     this.startedAt = Date.now()
     this.rawEvents = []
+    // Sign-ins typed while teaching, per site origin: { origin, username, password }. Kept out of
+    // rawEvents, so a password never reaches the analysis prompt; saved to the OS keychain on save.
+    this.signIns = new Map()
+    this.identities = new Map() // origin -> { value, strong, page } (the username typed on that site)
     this.actionCount = 0
     this.attachedWc = null
     this.listeners = null
@@ -122,15 +126,43 @@ class RecordingSession {
       return
     }
     if (!ALLOWED_EVENT_TYPES.has(payload.type)) return
+    const url = String(payload.url || '').slice(0, 2000)
+    const el = sanitizeEl(payload.el)
+    const value = el?.isSensitive ? '' : (payload.value !== undefined ? String(payload.value).slice(0, 2000) : undefined)
+    if (payload.type === 'input') this._noteSignIn(url, el, value, payload.secret)
     this._push({
       type: payload.type,
       t: Date.now(),
-      url: String(payload.url || '').slice(0, 2000),
-      el: sanitizeEl(payload.el),
-      value: payload.el?.isSensitive ? '' : (payload.value !== undefined ? String(payload.value).slice(0, 2000) : undefined),
+      url,
+      el,
+      value,
       key: payload.key ? String(payload.key).slice(0, 20) : undefined,
       dy: Number.isFinite(payload.dy) ? payload.dy : undefined
     })
+  }
+
+  /**
+   * Remembers the password typed on a site, and the username that goes with it: the last value typed
+   * on that site into a username-like field, else the last plain text field on the password's page.
+   */
+  _noteSignIn(url, el, value, secret) {
+    const origin = originOf(url)
+    if (!origin || !el) return
+    const page = url.replace(/[?#].*$/, '')
+    if (el.sensitiveKind === 'password') {
+      if (typeof secret !== 'string' || !secret) return
+      const id = this.identities.get(origin)
+      const username = id && (id.strong || id.page === page) ? id.value : (this.signIns.get(origin)?.username || '')
+      this.signIns.set(origin, { origin, username, password: secret.slice(0, 500) })
+      return
+    }
+    if (el.isSensitive || !value || !isPlainTextField(el)) return
+    const strong = looksLikeUsername(el)
+    const known = this.identities.get(origin)
+    if (!strong && known?.strong) return
+    this.identities.set(origin, { value: value.trim().slice(0, 200), strong, page })
+    const signIn = this.signIns.get(origin)
+    if (signIn && !signIn.username && strong) signIn.username = value.trim().slice(0, 200)
   }
 
   _push(event) {
@@ -166,7 +198,8 @@ class RecordingSession {
       startedAt: this.startedAt,
       endedAt: Date.now(),
       actions: normalizeEvents(this.rawEvents),
-      frames: this.frames.frames.slice()
+      frames: this.frames.frames.slice(),
+      signIns: [...this.signIns.values()].map(s => ({ ...s }))
     }
   }
 
@@ -179,7 +212,32 @@ class RecordingSession {
     this._detach()
     this.tabs.off('active-tab-changed', this.onTabChanged)
     this.rawEvents = []
+    this.signIns.clear()
+    this.identities.clear()
   }
+}
+
+function originOf(url) {
+  try {
+    const u = new URL(url)
+    return /^https?:$/.test(u.protocol) ? u.origin : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+const PLAIN_TEXT_TYPES = new Set(['', 'text', 'email', 'tel', 'number'])
+
+/** A single-line field a username could be typed into (not a search box). */
+function isPlainTextField(el) {
+  if (el.tag !== 'input' || !PLAIN_TEXT_TYPES.has(String(el.type || '').toLowerCase())) return false
+  return el.role !== 'searchbox' && !/^(q|query|search)$/i.test(el.name || '')
+}
+
+function looksLikeUsername(el) {
+  if (/username|email/i.test(el.autocomplete || '') || String(el.type || '').toLowerCase() === 'email') return true
+  const hint = [el.name, el.placeholder, el.ariaLabel, el.text].join(' ')
+  return /user|e-?mail|login|log-in|sign.?in|identifier|account|roll|registration|member|customer/i.test(hint)
 }
 
 function sanitizeEl(el) {
@@ -194,8 +252,10 @@ function sanitizeEl(el) {
     placeholder: s(el.placeholder),
     name: s(el.name, 80),
     href: s(el.href, 300),
+    autocomplete: s(el.autocomplete, 60),
     contentEditable: Boolean(el.contentEditable),
     isSensitive: Boolean(el.isSensitive),
+    sensitiveKind: ['password', 'code', 'card', 'other'].includes(el.sensitiveKind) ? el.sensitiveKind : undefined,
     selectors: Array.isArray(el.selectors) ? el.selectors.slice(0, 6).map(x => String(x).slice(0, 300)) : []
   }
 }

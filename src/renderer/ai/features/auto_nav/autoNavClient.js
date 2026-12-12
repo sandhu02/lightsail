@@ -125,6 +125,7 @@
         write_cells: 'Writing cells' + (args.cell ? ' from ' + args.cell : '') + '…',
         press_key: 'Pressing ' + args.key + '…',
         wait_for_captcha: 'Waiting for you to solve the CAPTCHA…',
+        sign_in: 'Waiting for you to enter it on the page…',
         done: args.summary || 'Task completed.'
       }
       detailText = details[data.tool] || detailText

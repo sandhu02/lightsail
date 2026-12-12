@@ -5,12 +5,13 @@ const { AskAiService } = require('./ai/features/ask_ai/askAiService')
 const { AutoNavService } = require('./ai/features/auto_nav/autoNavService')
 const { TeachModeService } = require('./ai/features/teach_mode/teachModeService')
 const { WorkflowStore } = require('./ai/features/teach_mode/workflowStore')
+const { TaskSecretsStore } = require('./ai/features/teach_mode/taskSecretsStore')
 const { resolveParamValues } = require('./ai/features/teach_mode/workflowRunner')
 const { HistorySearchService } = require('./ai/features/history_search/historySearchService')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
 const SHELL_URL = pathToFileURL(path.join(__dirname, '../renderer/index.html')).href
-const { AUTH_URL } = require('../config/url')
+const { AUTH_URL, AUTH_SERVER_URL, TUNNEL_HEADERS } = require('../config/url')
 
 // Helper to extract text from Gemini Interactions API or generateContent response
 function extractTextFromInteraction(data) {
@@ -139,7 +140,8 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks, pageI
   let activeAutoNavService = null
   const isAgentBusy = () => Boolean(activeAutoNavService?.isRunning)
   const workflowStore = new WorkflowStore()
-  const teachModeService = new TeachModeService({ aiSettingsService, workflowStore, isAgentBusy })
+  const taskSecrets = new TaskSecretsStore()
+  const teachModeService = new TeachModeService({ aiSettingsService, workflowStore, taskSecrets, isAgentBusy })
 
   ipcMain.on('tab:create', (event, url) => getTabs(event, defaultTabs)?.createTab(url))
   ipcMain.on('tab:switch', (event, id) => getTabs(event, defaultTabs)?.switchTab(id))
@@ -296,6 +298,7 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks, pageI
     aiSettingsService,
     teachModeService,
     workflowStore,
+    taskSecrets,
     isAgentBusy,
     getActiveAutoNav: () => activeAutoNavService,
     setActiveAutoNav: (svc) => { activeAutoNavService = svc }
@@ -549,6 +552,14 @@ function registerIpcHandlers(defaultTabs, downloads, { history, bookmarks, pageI
       }
     })
 
+    // Every request to the auth server (the first load and Google's redirect
+    // back to /auth/callback) skips the dev-tunnel warning page. Only one
+    // onBeforeSendHeaders listener exists per session; re-registering replaces it.
+    authWindow.webContents.session.webRequest.onBeforeSendHeaders(
+      { urls: [`${new URL(AUTH_SERVER_URL).origin}/*`] },
+      (details, callback) => callback({ requestHeaders: { ...details.requestHeaders, ...TUNNEL_HEADERS } })
+    )
+
     authWindow.loadURL(AUTH_URL)
 
     authWindow.once('ready-to-show', () => {
@@ -654,7 +665,7 @@ function mapRunStatus(result) {
   return 'error'
 }
 
-function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeService, workflowStore, isAgentBusy, getActiveAutoNav, setActiveAutoNav }) {
+function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeService, workflowStore, taskSecrets, isAgentBusy, getActiveAutoNav, setActiveAutoNav }) {
   const tabsFor = (event) => getTabs(event, defaultTabs)
   const winFor = (event) => tabsFor(event)?.win || BrowserWindow.fromWebContents(event.sender)
 
@@ -697,7 +708,7 @@ function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeSe
   ipcMain.handle('teach:upload', internalHandler((event) => teachModeService.upload(winFor(event), tabsFor(event))))
 
   ipcMain.handle('teach:get-draft', internalHandler(() => teachModeService.getDraftForRenderer()))
-  ipcMain.handle('teach:draft:save', internalHandler((_, payload) => ({ ok: true, workflow: teachModeService.saveDraft(payload) })))
+  ipcMain.handle('teach:draft:save', internalHandler(async (_, payload) => ({ ok: true, ...(await teachModeService.saveDraft(payload)) })))
   ipcMain.handle('teach:draft:discard', internalHandler((_, { draftId } = {}) => teachModeService.discardDraft(draftId)))
   ipcMain.handle('teach:draft:retry', internalHandler((_, { draftId } = {}) => teachModeService.retryDraft(draftId)))
   ipcMain.handle('teach:draft:teach-again', internalHandler((event, { draftId } = {}) => teachModeService.teachAgain(tabsFor(event), draftId)))
@@ -709,8 +720,15 @@ function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeSe
     teachModeService.broadcast('workflows:changed', { id })
     return { ok: true, workflow }
   }))
-  ipcMain.handle('workflows:delete', internalHandler((_, id) => {
-    workflowStore.remove(id)
+  ipcMain.handle('workflows:delete', internalHandler(async (_, id) => {
+    if (workflowStore.remove(id)) await taskSecrets.forgetAll(id)
+    teachModeService.broadcast('workflows:changed', { id })
+    return { ok: true }
+  }))
+  // Removes a saved sign-in from a task: its keychain password and its entry in workflows.json
+  ipcMain.handle('workflows:forget-sign-in', internalHandler(async (_, { id, origin } = {}) => {
+    workflowStore.filterSignIns(id, s => s.origin !== origin)
+    await taskSecrets.forget(id, origin)
     teachModeService.broadcast('workflows:changed', { id })
     return { ok: true }
   }))
@@ -724,6 +742,7 @@ function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeSe
     const workflow = workflowStore.get(id)
     if (!workflow) throw new Error('Task not found.')
     resolveParamValues(workflow, params) // validate required inputs before starting
+    const credentials = await taskSecrets.credentialsFor(workflow) // saved sign-ins: filled in by LightSail, never sent to the AI
 
     const tabs = tabsFor(event)
     const win = winFor(event)
@@ -739,6 +758,7 @@ function registerTeachModeHandlers({ defaultTabs, aiSettingsService, teachModeSe
     }
 
     service.startWorkflow(workflow, params || {}, {
+      credentials,
       onStarted: ({ tabId }) => {
         teachModeService.broadcast('workflow:run-started', ({ tabs: t }) => ({
           workflowId: workflow.id,

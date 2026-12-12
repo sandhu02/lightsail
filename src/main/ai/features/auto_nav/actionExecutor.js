@@ -6,6 +6,7 @@
 const { clipboard } = require('electron')
 const { createDocument, attachDocument } = require('./researchDocument')
 const { buildXlsx, saveToDownloads } = require('../documents/officeDocuments')
+const { PAGE_HELPERS } = require('./pageChecks')
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -51,6 +52,19 @@ class ActionExecutor {
     this.documentDelivered = false // attached to an upload or pasted into a web editor
     this.lastReadText = ''
     this.lastCopiedText = ''
+  }
+
+  /**
+   * 'password' or 'code' when snapshot element [index] is a field only the user fills; else null.
+   * @param {number} index
+   * @returns {Promise<null|'password'|'code'>}
+   */
+  async secretFieldKind(index) {
+    if (typeof index !== 'number' || isNaN(index) || !this.webContents || this.webContents.isDestroyed()) return null
+    return this.webContents.executeJavaScript(`(() => {
+      ${PAGE_HELPERS}
+      return secretKindOf(document.querySelector('[data-autonav-index="' + ${JSON.stringify(index)} + '"]'));
+    })()`).catch(() => null)
   }
 
   /**
@@ -109,7 +123,12 @@ class ActionExecutor {
           return { success: true, message: 'Sent paste to the focused editor. Verify the resulting content.' }
         }
         case 'press_key': return this._pressKey(toolArgs.key)
-        case 'write_cells': return await this._writeCells(toolArgs)
+        case 'write_cells': {
+          const result = await this._writeCells(toolArgs)
+          // The table now lives in Google Sheets: a prepared workbook no longer has to be saved or attached
+          if (result.success && this.document?.kind === 'xlsx') this.documentDelivered = true
+          return result
+        }
         case 'click':
           return await this._executeClick(toolArgs)
         case 'type_text':
@@ -165,7 +184,8 @@ class ActionExecutor {
       } catch (e) {}
 
       const tag = el.tagName.toLowerCase();
-      const text = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 50);
+      const value = el.tagName === 'INPUT' && (el.type === 'password' || el.type === 'hidden') ? '' : el.value; // never echo a password
+      const text = (el.innerText || el.textContent || value || el.getAttribute('aria-label') || '').trim().replace(/\\s+/g, ' ').slice(0, 50);
 
       if (el.matches('canvas, iframe, [role="gridcell"], [role="document"], .kix-page-paginated, .waffle-grid-container')) {
         const rect = el.getBoundingClientRect();
@@ -232,7 +252,7 @@ class ActionExecutor {
       if (!el) return true;
       if (el.matches('#t-name-box, .waffle-name-box, #t-formula-bar-input, .cell-input')) return false;
       if (el.matches('.docs-title-input, [aria-label*="rename" i], [aria-label*="title" i]') || el.closest('#docs-title-widget, .docs-title-outer')) return true;
-      returnBoolean(el.closest('[role="dialog"], [role="menu"], [role="listbox"], .docs-omnibox-input, .modal-dialog'));
+      return Boolean(el.closest('[role="dialog"], [role="menu"], [role="listbox"], .docs-omnibox-input, .modal-dialog'));
     })()`).catch(() => true)
     if (allowed) return null
     const error = 'This field cannot put data into spreadsheet cells. Call write_cells with cell "A1" and the data as tab-separated rows (header first).'
@@ -518,6 +538,7 @@ class ActionExecutor {
     const limit = Math.min(Math.max(Number(maxLength) || 8000, 100), 20000)
 
     const script = `(() => {
+      ${PAGE_HELPERS}
       const idx = ${index !== undefined && index !== null && !isNaN(index) ? JSON.stringify(index) : 'null'};
       const sel = ${selector && typeof selector === 'string' ? JSON.stringify(selector) : 'null'};
       const maxLen = ${limit};
@@ -529,6 +550,9 @@ class ActionExecutor {
         const el = document.querySelector(\`[data-autonav-index="\${idx}"]\`);
         if (!el) {
           return { success: false, error: \`Element with index \${idx} not found on page\` };
+        }
+        if (secretKindOf(el) || (el.tagName === 'INPUT' && el.type === 'password')) {
+          return { success: false, error: 'This is a password or verification-code field. Its value is never read.' };
         }
         extracted = (el.innerText || el.textContent || el.value || '').trim();
         sourceDesc = \`element [\${idx}] <\${el.tagName.toLowerCase()}>\`;

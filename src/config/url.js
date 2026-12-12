@@ -1,31 +1,25 @@
-// BASE_URL = 'http://13.48.28.103.nip.io'
-// BASE_URL = 'http://localhost'
-BASE_URL = 'https://balcony-define-promotion.ngrok-free.dev'
+// Backend endpoints. The auth server and the chat server are separate hosts
+// (VS Code dev tunnels: the forwarded port is part of the host name).
 
-AUTH_PORT = 8080
+// Google sign-in (opened in a popup by `auth:start` in ipcHandlers.js).
+const AUTH_SERVER_URL = 'https://gzmd3vmz-8080.inc1.devtunnels.ms'
+const AUTH_URL = `${AUTH_SERVER_URL}/auth/google`
 
-// AUTH_URL = `${BASE_URL}:${AUTH_PORT}/auth/google/`
-AUTH_URL = `${BASE_URL}/auth/google/`
+// Chat backend used by the Custom provider (customChatProvider.js).
+const CHAT_SERVER_URL = 'https://gzmd3vmz-8000.inc1.devtunnels.ms'
+const GET_SESSION_URL = `${CHAT_SERVER_URL}/getSession`
+const GET_CHAT_URL = `${CHAT_SERVER_URL}/getChat`
+const QUERY_URL = `${CHAT_SERVER_URL}/query`
 
-CHAT_PORT = 8000
-
-// GET_SESSION_URL = `${BASE_URL}:${CHAT_PORT}/getSession`
-
-// GET_CHAT_URL = `${BASE_URL}:${CHAT_PORT}/getChat`
-
-// QUERY_URL = `${BASE_URL}:${CHAT_PORT}/query`
-
-GET_SESSION_URL = `${BASE_URL}/getSession`
-
-GET_CHAT_URL = `${BASE_URL}/getChat`
-
-QUERY_URL = `${BASE_URL}/query`
+// Dev tunnels show a "you are about to connect to a dev tunnel" page to
+// browser requests; this header skips it (harmless on any other host).
+const TUNNEL_HEADERS = { 'X-Tunnel-Skip-AntiPhishing-Page': 'true' }
 
 module.exports = {
-  BASE_URL,
-  AUTH_PORT,
-  CHAT_PORT,
+  TUNNEL_HEADERS,
+  AUTH_SERVER_URL,
   AUTH_URL,
+  CHAT_SERVER_URL,
   GET_SESSION_URL,
   GET_CHAT_URL,
   QUERY_URL

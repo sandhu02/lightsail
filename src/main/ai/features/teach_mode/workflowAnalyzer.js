@@ -142,10 +142,28 @@ async function callAnalyzer({ settings, userParts, onRetry }) {
   }
 }
 
+const HIDDEN_MENTION = { password: 'the saved password', code: 'the verification code (the user types it)' }
+
+/** Replaces {{key}} placeholders for a password / code: a value that is only that becomes a secret step. */
+function unhideSecrets(step, hiddenKeys) {
+  const only = step.value ? /^\s*\{\{\s*([a-zA-Z0-9_]+)\s*\}\}\s*$/.exec(step.value) : null
+  if (step.action === 'type' && only && hiddenKeys.has(only[1])) {
+    step.secret = hiddenKeys.get(only[1])
+    step.value = undefined
+  }
+  const mention = text => String(text).replace(new RegExp(PARAM_PATTERN.source, 'g'), (whole, key) => (
+    hiddenKeys.has(key) ? HIDDEN_MENTION[hiddenKeys.get(key)] : whole
+  ))
+  for (const field of ['value', 'description', 'selectionRule', 'url']) {
+    if (step[field]) step[field] = mention(step[field])
+  }
+}
+
 /**
  * Converts the raw model JSON into a validated draft workflow, linking recorded targets.
+ * signIns: { origin, username } of the passwords typed while teaching (the passwords stay in main).
  */
-function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) {
+function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '', signIns = [] }) {
   if (!modelJson || typeof modelJson !== 'object') {
     return { valid: false, reason: 'The AI returned an unreadable result. Please try again.' }
   }
@@ -156,6 +174,7 @@ function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) 
   const actionById = new Map(actions.map(a => [a.id, a]))
   const parameters = Array.isArray(modelJson.parameters) ? modelJson.parameters.map(p => ({ ...p, key: toParamKey(p.key || p.label) })) : []
   let secretCount = 0
+  const hiddenKeys = new Map() // {{key}} the model used for a password / code -> 'password' | 'code'
 
   const steps = (Array.isArray(modelJson.steps) ? modelJson.steps : []).map(raw => {
     const step = {
@@ -194,22 +213,41 @@ function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) 
       if (Object.keys(target).length) step.target = target
     }
 
-    // Sensitive inputs must never carry a literal value
-    if (step.action === 'type' && sources.some(a => a.sensitive)) {
-      const hasPlaceholder = step.value && new RegExp(PARAM_PATTERN.source).test(step.value)
-      if (!hasPlaceholder) {
+    // Sensitive inputs never carry a literal value. A password is filled in from the saved sign-in
+    // and a verification code is typed by the user on each run, so neither is a run-time input.
+    const hidden = step.action === 'type' ? sources.find(a => a.sensitive) : null
+    if (hidden) {
+      const kind = hidden.el?.sensitiveKind
+      const placeholder = step.value ? new RegExp(PARAM_PATTERN.source).exec(step.value) : null
+      if (kind === 'password' || kind === 'code') {
+        if (placeholder) hiddenKeys.set(placeholder[1], kind)
+        step.secret = kind
+        step.value = undefined
+      } else if (!placeholder) {
+        // Card details and other masked values: asked on every run, never saved
         secretCount += 1
-        const key = secretCount === 1 ? 'password' : `secret_${secretCount}`
+        const [base, name] = kind === 'card' ? ['card_details', 'Card details'] : ['secret_value', 'Secret value']
+        const key = secretCount === 1 ? base : `${base}_${secretCount}`
         step.value = `{{${key}}}`
-        parameters.push({ key, label: secretCount === 1 ? 'Password' : `Secret ${secretCount}`, defaultValue: '', sensitive: true })
+        parameters.push({ key, label: secretCount === 1 ? name : `${name} ${secretCount}`, defaultValue: '', sensitive: true })
       } else {
-        const key = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/.exec(step.value)[1]
-        const p = parameters.find(x => x.key === key)
+        const p = parameters.find(x => x.key === placeholder[1])
         if (p) { p.sensitive = true; p.defaultValue = '' }
       }
     }
     return step
   })
+
+  // A sensitive parameter the model still made for a recorded password or code (for example in a task
+  // step) is replaced by a mention of it: validateWorkflow then drops the unreferenced parameter.
+  const recordedKinds = new Set(actions.filter(a => a.sensitive).map(a => a.el?.sensitiveKind))
+  for (const p of parameters) {
+    if (!p.sensitive || hiddenKeys.has(p.key)) continue
+    const words = `${p.key} ${p.label || ''}`
+    if (recordedKinds.has('password') && /pass|pwd|\bpin\b/i.test(words)) hiddenKeys.set(p.key, 'password')
+    else if (recordedKinds.has('code') && /otp|code|2fa|mfa/i.test(words)) hiddenKeys.set(p.key, 'code')
+  }
+  if (hiddenKeys.size) steps.forEach(step => unhideSecrets(step, hiddenKeys))
 
   try {
     const workflow = validateWorkflow({
@@ -219,7 +257,8 @@ function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) 
       startUrl: /^https?:/i.test(modelJson.startUrl || '') ? modelJson.startUrl : fallbackStartUrl,
       parameters,
       guidelines: modelJson.guidelines,
-      steps
+      steps,
+      signIns
     })
     return { valid: true, workflow }
   } catch (err) {
@@ -231,12 +270,13 @@ function buildDraft(modelJson, { source, actions = [], fallbackStartUrl = '' }) 
  * @param {Object} opts
  * @param {Object[]} opts.actions   - normalised actions
  * @param {Object[]} opts.frames    - { t, reason, jpeg }
+ * @param {Object[]} [opts.signIns] - { origin, username, password } typed while teaching (only origin and username are used)
  * @param {number}   opts.startedAt
  * @param {{ apiKey: string, model: string }} opts.settings
  * @param {Function} [opts.onRetry]
  * @returns {Promise<AnalysisResult>}
  */
-async function analyzeRecording({ actions, frames, audio = [], startedAt, settings, onRetry }) {
+async function analyzeRecording({ actions, frames, audio = [], signIns = [], startedAt, settings, onRetry }) {
   const thumbnail = makeThumbnail(frames)
 
   // Local pre-check: do not spend an API request on an obviously empty recording
@@ -262,7 +302,8 @@ async function analyzeRecording({ actions, frames, audio = [], startedAt, settin
 
   const modelJson = await callAnalyzer({ settings, userParts: parts, onRetry })
   const fallbackStartUrl = (actions.find(a => a.type === 'navigate') || actions.find(a => /^https?:/i.test(a.url || '')) || {}).url || ''
-  return { ...buildDraft(modelJson, { source: 'recording', actions, fallbackStartUrl }), thumbnail }
+  const savedSignIns = signIns.map(({ origin, username }) => ({ origin, username })) // never the password
+  return { ...buildDraft(modelJson, { source: 'recording', actions, fallbackStartUrl, signIns: savedSignIns }), thumbnail }
 }
 
 /**

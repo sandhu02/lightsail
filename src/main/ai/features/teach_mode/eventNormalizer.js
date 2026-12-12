@@ -138,6 +138,12 @@ function countActions(actions) {
   return actions.filter(a => a.type !== 'scroll').length
 }
 
+const SENSITIVE_VALUE = {
+  password: 'value=<PASSWORD, hidden: LightSail saves it and fills it in>',
+  code: 'value=<VERIFICATION CODE, hidden: the user types it on each run>',
+  card: 'value=<SENSITIVE, hidden>' // also any other masked field
+}
+
 /** One compact line per action for the LLM prompt. Never includes sensitive values. */
 function actionsToPromptText(actions, startedAt) {
   return actions.map(a => {
@@ -153,7 +159,7 @@ function actionsToPromptText(actions, startedAt) {
       if (a.el.href) d.push(`href="${String(a.el.href).slice(0, 120)}"`)
       parts.push(`on ${d.join(' ')}`)
     }
-    if (a.type === 'type') parts.push(a.sensitive ? 'value=<SENSITIVE, hidden>' : `value="${a.value}"`)
+    if (a.type === 'type') parts.push(a.sensitive ? SENSITIVE_VALUE[a.el?.sensitiveKind] || SENSITIVE_VALUE.card : `value="${a.value}"`)
     if (a.type === 'click' && looksLikeContentItem(a.el)) parts.push('[list item: likely an example of run-dependent content]')
     if (a.pressEnter) parts.push('then pressed Enter')
     if (a.type === 'select') parts.push(`option="${a.value}"`)

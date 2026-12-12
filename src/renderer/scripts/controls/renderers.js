@@ -281,7 +281,7 @@ export const sectionRenderers = {
 
     const generalAiCard = cardTemplate(
       'Auto-Navigation & Assistant Model',
-      'Configure the provider, model, and API key used by Auto-Navigation. (Ask AI queries your backend server on port 8000).',
+      'Configure the provider, model, and API key used by Auto-Navigation. (The Custom provider queries your chat server, set in src/config/url.js).',
       `
         ${rowTemplate(
           'Provider',

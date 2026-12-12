@@ -147,6 +147,7 @@ if (isInternalPage()) {
     get: (id) => ipcRenderer.invoke('workflows:get', id),
     update: (id, patch) => ipcRenderer.invoke('workflows:update', { id, patch }),
     remove: (id) => ipcRenderer.invoke('workflows:delete', id),
+    forgetSignIn: (id, origin) => ipcRenderer.invoke('workflows:forget-sign-in', { id, origin }),
     run: (id, params) => ipcRenderer.invoke('workflows:run', { id, params }),
     stop: () => ipcRenderer.invoke('workflows:stop'),
     getRunning: () => ipcRenderer.invoke('workflows:get-running'),
@@ -168,7 +169,9 @@ if (!isInternalPage()) {
     let scrollStartY = 0
 
     const INTERACTIVE = 'a, button, input, textarea, select, label, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [contenteditable=""], [contenteditable="true"], [onclick]'
-    const SENSITIVE_NAME = /pass|otp|cvv|cvc|card.?num|ccnum|security.?code|\bpin\b/i
+    const CARD_NAME = /cvv|cvc|card.?num|ccnum|security.?code/i
+    const CODE_NAME = /otp|passcode|one.?time|verification.?code|2fa|mfa|totp/i
+    const PASSWORD_NAME = /pass|\bpin\b/i
     const ID_OK = /^[A-Za-z][\w-]*$/
     const ID_GENERATED = /\d{3,}/
 
@@ -203,13 +206,21 @@ if (!isInternalPage()) {
       return ''
     }
 
-    function isSensitive(el) {
-      if (!el || !el.getAttribute) return false
+    /**
+     * 'password' | 'code' (one-time code) | 'card' | 'other' for fields whose value must never reach
+     * the AI; otherwise ''. Only a real password input's value is kept (out of band, for the saved
+     * sign-in); every other kind never leaves the page.
+     */
+    function sensitiveKind(el) {
+      if (!el || !el.getAttribute) return ''
       const type = (el.getAttribute('type') || '').toLowerCase()
       const ac = (el.getAttribute('autocomplete') || '').toLowerCase()
-      if (type === 'password') return true
-      if (/cc-|one-time-code|current-password|new-password/.test(ac)) return true
-      return SENSITIVE_NAME.test((el.getAttribute('name') || '') + ' ' + (el.id || ''))
+      const names = (el.getAttribute('name') || '') + ' ' + (el.id || '')
+      if (/cc-/.test(ac) || CARD_NAME.test(names)) return 'card'
+      if (ac.includes('one-time-code') || CODE_NAME.test(names)) return 'code'
+      if (type === 'password' || /current-password|new-password/.test(ac)) return 'password'
+      if (PASSWORD_NAME.test(names)) return 'other' // e.g. a text "pin" field: masked, not saved
+      return ''
     }
 
     function pathSelector(el) {
@@ -263,6 +274,7 @@ if (!isInternalPage()) {
       } else {
         text = el.innerText || el.getAttribute('title') || ''
       }
+      const kind = sensitiveKind(el)
       return {
         tag,
         role: el.getAttribute('role') || implicitRole(el),
@@ -272,8 +284,10 @@ if (!isInternalPage()) {
         placeholder: el.getAttribute('placeholder') || '',
         name: el.getAttribute('name') || '',
         href: tag === 'a' ? el.href : '',
+        autocomplete: el.getAttribute('autocomplete') || '',
         contentEditable: Boolean(el.isContentEditable),
-        isSensitive: isSensitive(el),
+        isSensitive: Boolean(kind),
+        sensitiveKind: kind,
         selectors: buildSelectors(el)
       }
     }
@@ -314,7 +328,11 @@ if (!isInternalPage()) {
       pendingInputs.delete(el)
       const desc = describe(el)
       const raw = el.isContentEditable ? (el.innerText || '') : (el.value == null ? '' : el.value)
-      send({ type: 'input', el: desc, value: desc && desc.isSensitive ? '' : String(raw).slice(0, 2000) })
+      const sensitive = Boolean(desc && desc.isSensitive)
+      // A password travels separately from the event (main keeps it for the saved sign-in, out of
+      // the event log the AI reads). One-time codes and card details are never sent at all.
+      const secret = sensitive && desc.sensitiveKind === 'password' && !el.isContentEditable ? String(raw).slice(0, 500) : undefined
+      send({ type: 'input', el: desc, value: sensitive ? '' : String(raw).slice(0, 2000), secret })
     }
 
     function flushAll() {

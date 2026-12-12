@@ -23,11 +23,13 @@ class TeachModeService {
    * @param {Object} deps
    * @param {import('../../settings/aiSettingsService').AISettingsService} deps.aiSettingsService
    * @param {import('./workflowStore').WorkflowStore} deps.workflowStore
+   * @param {import('./taskSecretsStore').TaskSecretsStore} deps.taskSecrets
    * @param {() => boolean} deps.isAgentBusy
    */
-  constructor({ aiSettingsService, workflowStore, isAgentBusy }) {
+  constructor({ aiSettingsService, workflowStore, taskSecrets, isAgentBusy }) {
     this.aiSettingsService = aiSettingsService
     this.workflowStore = workflowStore
+    this.taskSecrets = taskSecrets
     this.isAgentBusy = isAgentBusy || (() => false)
     /** @type {RecordingSession|null} */
     this.session = null
@@ -299,14 +301,18 @@ class TeachModeService {
   }
 
   /**
-   * Saves the ready draft as a workflow.
-   * @param {{ draftId: string, name: string, description?: string, parameters?: Object[], removedStepIds?: string[] }} payload
+   * Saves the ready draft as a workflow. Passwords typed while teaching go to the OS keychain for the
+   * sign-ins the user kept (signIns[].remember, default true); workflows.json gets only origin + username.
+   * @param {{ draftId: string, name: string, description?: string, parameters?: Object[], removedStepIds?: string[], signIns?: { origin: string, remember: boolean }[] }} payload
+   * @returns {Promise<{ workflow: Object, notice?: string }>}
    */
-  saveDraft(payload = {}) {
+  async saveDraft(payload = {}) {
     const draft = this.draft
     if (!draft || draft.draftId !== payload.draftId || draft.phase !== DRAFT_PHASE.READY || !draft.workflow) {
       throw new Error('There is no analyzed task to save.')
     }
+    const dropped = new Set((Array.isArray(payload.signIns) ? payload.signIns : []).filter(s => s && s.remember === false).map(s => s.origin))
+    const captured = (draft.recording?.signIns || []).filter(s => s.password && !dropped.has(s.origin))
     const removed = new Set(Array.isArray(payload.removedStepIds) ? payload.removedStepIds : [])
     const edits = new Map((Array.isArray(payload.parameters) ? payload.parameters : []).map(p => [p.key, p]))
     const base = draft.workflow
@@ -320,17 +326,33 @@ class TeachModeService {
     })
     const steps = base.steps.filter(s => !removed.has(s.id))
 
-    const workflow = this.workflowStore.create({
+    let workflow = this.workflowStore.create({
       ...base,
       name: payload.name,
       description: payload.description !== undefined ? payload.description : base.description,
       parameters,
-      steps
+      steps,
+      signIns: captured.map(({ origin, username }) => ({ origin, username }))
     })
-    this.draft = null
+    this.draft = null // also drops the captured passwords held in draft.recording
     this.broadcast('teach:draft', null)
+
+    let notice
+    const failed = new Set()
+    for (const s of captured) {
+      try {
+        await this.taskSecrets.savePassword(workflow.id, s.origin, s.password)
+      } catch (err) {
+        console.error('[TeachMode] could not save a sign-in password:', err)
+        failed.add(s.origin)
+      }
+    }
+    if (failed.size) {
+      workflow = this.workflowStore.filterSignIns(workflow.id, s => !failed.has(s.origin))
+      notice = 'The password could not be saved to the system keychain. The task will ask you to sign in.'
+    }
     this.broadcast('workflows:changed', { id: workflow.id })
-    return workflow
+    return { workflow, notice }
   }
 
   /** "Teach again": drop the draft and start a fresh recording in a new home tab. */

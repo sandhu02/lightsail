@@ -46,6 +46,8 @@ function describeStep(step, i) {
   if ((step.action === 'type' || step.action === 'select') && step.value !== undefined && !step.description.includes(step.value)) {
     extras.push(`value: "${step.value}"`)
   }
+  if (step.secret === 'password') extras.push('LightSail fills in the saved password, or asks the user; never type a password yourself')
+  if (step.secret === 'code') extras.push('the user types the code when asked; never type one yourself')
   if (step.pressEnter && !/enter/i.test(step.description)) extras.push('then press Enter')
   if (!step.dynamic && step.target?.text && !step.description.includes(step.target.text)) extras.push(`element text: "${step.target.text}"`)
   if (extras.length) line += ` (${extras.join('; ')})`
@@ -57,7 +59,16 @@ function describeStep(step, i) {
   return line
 }
 
-function buildWorkflowGoalPrompt(workflow, steps) {
+/** Accounts the task signs in with. Only the site and username: passwords never go into a prompt. */
+function describeSignIns(credentials) {
+  if (!credentials.length) return ''
+  const accounts = credentials.map(c => `- ${c.origin.replace(/^https?:\/\//, '')}${c.username ? `: ${c.username}` : ''}`)
+  return `Saved sign-ins: when one of these sites asks you to sign in, use its account. LightSail fills in the saved password by itself as soon as the password field is on the screen: type the username or email if the page asks for it, leave the password field alone, then submit. If the site is already signed in, skip the sign-in steps.
+${accounts.join('\n')}
+`
+}
+
+function buildWorkflowGoalPrompt(workflow, steps, credentials = []) {
   const guidelines = (workflow.guidelines || []).filter(Boolean)
   return `Perform this saved task that the user taught the browser. Follow the plan in order, but think about each step: it describes intent, not a fixed click path.
 The user demonstrated the task once with example data. Pages now show current data: emails, search results, items and their contents differ from the teaching session. Pick every run-dependent item by the step's rule on the current page (for example, the newest unread matching email), never by what was opened while teaching.
@@ -65,7 +76,7 @@ Derive search queries, research, summaries, subjects, bodies and documents from 
 If the task cannot be completed (login required, missing element, or nothing matches a step's rule), call done with success=false and explain briefly.
 
 Task: ${workflow.name}
-${workflow.description ? `About: ${workflow.description}\n` : ''}${guidelines.length ? `Rules for every run:\n${guidelines.map(g => `- ${g}`).join('\n')}\n` : ''}The browser tab has already been opened at ${workflow.startUrl} (if step 1 only opens that page, it is already done).
+${workflow.description ? `About: ${workflow.description}\n` : ''}${guidelines.length ? `Rules for every run:\n${guidelines.map(g => `- ${g}`).join('\n')}\n` : ''}${describeSignIns(credentials)}The browser tab has already been opened at ${workflow.startUrl} (if step 1 only opens that page, it is already done).
 
 Plan:
 ${steps.map(describeStep).join('\n')}
@@ -101,12 +112,19 @@ function createHintProvider(steps, startUrl) {
   }
 }
 
-function prepareRun(workflow, providedParams) {
+/**
+ * @param {Object} workflow
+ * @param {Record<string,string>} providedParams
+ * @param {{ origin: string, username: string }[]} [credentials] - saved sign-ins (only origin and username are used here)
+ */
+function prepareRun(workflow, providedParams, credentials = []) {
   const values = resolveParamValues(workflow, providedParams)
   const steps = substituteSteps(workflow, values)
   return {
     steps,
-    goalPrompt: buildWorkflowGoalPrompt(workflow, steps),
+    // Values the agent may type into a password / code field (sensitive inputs entered for this run)
+    goalSecrets: (workflow.parameters || []).filter(p => p.sensitive).map(p => values[p.key]).filter(Boolean),
+    goalPrompt: buildWorkflowGoalPrompt(workflow, steps, credentials),
     maxSteps: Math.min(300, Math.max(MAX_STEPS, steps.length * 6)),
     beforeStep: steps.some(step => step.action === 'task') ? undefined : createHintProvider(steps, workflow.startUrl)
   }

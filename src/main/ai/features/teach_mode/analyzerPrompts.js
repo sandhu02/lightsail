@@ -43,7 +43,11 @@ Rules:
 6. Parameters are short inputs that the user would choose before a run and that do not depend on page content: recipient addresses, a fixed search keyword the user typed themselves, names, dates, quantities, a destination folder.
    Replace the value in the step (including inside URLs, e.g. a search query in "q=") with {{key}}, where key is snake_case. Give each parameter a short human label and the recorded value as defaultValue.
    Do NOT parameterize fixed UI choices (menu items, filters, tabs, buttons), example items, or generated content.
-   Values from fields marked SENSITIVE (passwords, OTPs, card numbers) must always be parameters with sensitive=true and an empty defaultValue.
+   Hidden values:
+   - PASSWORD fields: keep a type step with an empty value and a description such as "Enter the account password". LightSail stores the password securely and fills it in itself. Never make it a parameter and never write a password anywhere.
+   - VERIFICATION CODE fields: keep a type step with an empty value ("Enter the verification code sent to the phone"). The user types the code on each run. Never make it a parameter.
+   - Other SENSITIVE fields (card numbers, CVV) must be parameters with sensitive=true and an empty defaultValue.
+   Sign-in: when the user signed in during the recording, keep the sign-in steps (open the sign-in page, enter the username or email, enter the password, submit), so the task still works after the session expires; the browser skips them when the site is already signed in. Keep the username or email exactly as typed in its step. It is saved with the task, so it is not a parameter.
 
 7. guidelines: short rules that apply to the whole run, taken from narration and from what the task obviously requires. Examples: "Always use the newest unread matching email, never one from a previous run." "Cite the source URL for each research finding." "If no new matching email exists, stop and report it instead of guessing." Up to 8 items. Use an empty list if there are none.
 

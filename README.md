@@ -89,7 +89,7 @@ API keys stay in the operating system's keychain. Ghost tabs leave no history. H
 - **Isolation**: `contextIsolation: true` and `nodeIntegration: false` everywhere. Renderers only use APIs bridged by the preloads.
 - **Restricted handlers**: sensitive IPC (AI settings, history, bookmarks, Teach Mode, saved tasks) only answers internal `file://` pages. Websites loaded in a tab get none of these bridges.
 - **Keys**: API keys are stored with `keytar` in Windows Credential Manager, macOS Keychain or Linux Secret Service. They are never kept in `electron-store`, `localStorage` or plain files.
-- **Masked inputs**: Teach Mode masks password and one-time-code inputs while recording and never saves them.
+- **Masked inputs**: Teach Mode hides password, one-time-code and card inputs from the AI while recording. A password you type while teaching can be saved with the task (a checkbox on the review dialog) in the OS keychain, never in `workflows.json`. On later runs LightSail fills it in itself, only on the site where it was typed, and the AI never sees it. One-time codes and card details are never saved.
 
 ---
 
@@ -187,7 +187,7 @@ Open **Controls → AI Settings**:
 
 - Paste a key and click **Save**. Each provider has one key, shared by the features that use that provider.
 - Smart History uses the main provider if it's Gemini or OpenAI. Otherwise it uses any saved Gemini or OpenAI key. With no key at all, it still finds and ranks results, but gives no written answer.
-- **Custom** sends questions to your own chat backend. Set its address in `src/config/url.js` (`BASE_URL`; Google sign-in uses `AUTH_URL`).
+- **Custom** sends questions to your own chat backend. Set its address in `src/config/url.js` (`CHAT_SERVER_URL`; Google sign-in uses `AUTH_SERVER_URL` / `AUTH_URL`).
 
 ---
 
@@ -199,7 +199,7 @@ Open **Controls → AI Settings**:
 | Smart History index (page text + embeddings) | `userData/history-index/` |
 | Embedding model | `userData/models/` |
 | Download history | `~/.lightSail/downloads.json` |
-| API keys | OS keychain, via `keytar` |
+| API keys, saved task passwords | OS keychain, via `keytar` |
 | Generated Word/Excel files | Your Downloads folder |
 
 ---
